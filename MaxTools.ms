@@ -4,9 +4,9 @@
 -- =========================================
 
 global MT_UI, MT_UIAsm, MT_UIAsmStamp
-global MT_Version = "v4.6  ·  build 35"
+global MT_Version = "v4.7  ·  build 36"
 -- Online güncelleme: GitHub'daki version.json'daki build bu sayıdan büyükse güncelleme önerilir
-global MT_BuildNum = 35
+global MT_BuildNum = 36
 global MT_UpdateBase = "https://raw.githubusercontent.com/ktycnpkcn/Max-Tools/main/"
 global MT_OnUIEvent
 global MT_UFind
@@ -15,7 +15,6 @@ global MT_ShellPositions, MT_ScalePts, MT_RotatePts, MT_Pts2D, MT_InflateRects, 
 global MT_PackerObj, MT_PackerStamp
 -- Panelden canlı güncelleme ("<id>Live" eylemleri): true iken onay pencereleri açılmaz
 global MT_LiveRun = false
-global MT_TlLastSrcs   -- Tiles: en son kaplanan kaynaklar (canlı güncellemede seçim boşsa)
 global MT_CableWatch   -- kablo noktası izleme (liste yenilemeden önce tanımlı değil: ileri referans)
 
 -- Teşhis notları scriptin yanındaki MaxTools_diag.txt dosyasına yazılır
@@ -4196,12 +4195,15 @@ fn MT_TlRot p ca sa = [p.x * ca - p.y * sa, p.x * sa + p.y * ca, 0]
 fn MT_TlXform pts ca sa off2 = (for p in pts collect (MT_TlRot p ca sa) + off2)
 
 -- Bir parçayı (dışbükey 2B çokgen) taş olarak hacimlendirir ve acc'ye ekler.
--- acc: #(vs, fs, tvs, ids, hid). frame: #(U, V, N, düzlem uzaklığı). uvInfo: #(başlangıç, eksen, boyut, kaydırma)
+-- acc: #(vs, fs, tvs, ids, hid). frame: #(U, V, N, düzlem uzaklığı).
+-- uvInfo: #(başlangıç, eksen, boyut, kaydırma, çevirme U, çevirme V, fit) fit: undefined (gerçek ölçü) ya da
+-- #(eksen min, eksen max, dik min, dik max): tahtanın tamamı UV'de 0..1 (kesik parça dokunun kendi kısmını gösterir)
 fn MT_TlEmit acc pts flags bev h frame uvInfo matId tiltInfo =
 (
     local vs = acc[1], fs = acc[2], tvs = acc[3], ids = acc[4], hid = acc[5]
     local axU = frame[1], axV = frame[2], axN = frame[3], axD = frame[4]
     local uo = uvInfo[1], ua = uvInfo[2], usz = uvInfo[3], uoff = uvInfo[4], sgU = uvInfo[5], sgV = uvInfo[6]
+    local fit = uvInfo[7]
     local tc = tiltInfo[1], tax = tiltInfo[2], slope = tiltInfo[3]
     local up = [-ua.y, ua.x, 0]
     local n = pts.count
@@ -4224,7 +4226,14 @@ fn MT_TlEmit acc pts flags bev h frame uvInfo matId tiltInfo =
             local z = zs[r] + (if r > 1 then (dot (p - tc) tax) * slope else 0.0)
             append vs (axU * p.x + axV * p.y + axN * (axD + z))
             local lp = p - uo
-            append tvs [sgU * (dot lp ua) / usz + uoff.x, sgV * (dot lp up) / usz + uoff.y, 0]
+            if fit == undefined then
+                append tvs [sgU * (dot lp ua) / usz + uoff.x, sgV * (dot lp up) / usz + uoff.y, 0]
+            else
+            (
+                local fu = ((dot lp ua) - fit[1]) / (fit[2] - fit[1])
+                local fv = ((dot lp up) - fit[3]) / (fit[4] - fit[3])
+                append tvs [(if sgU < 0 then 1.0 - fu else fu), (if sgV < 0 then 1.0 - fv else fv), 0]
+            )
         )
     )
     -- Yan yüzler (halka r -> r+1), köşegenler gizli
@@ -4245,10 +4254,76 @@ fn MT_TlEmit acc pts flags bev h frame uvInfo matId tiltInfo =
     )
 )
 
+-- Dörtgenin (iki üçgen) köşe kümesi (sırasız) metin anahtarı; iki parçanın aynı duvarı farklı köşegenle bölünse de eşleşir
+fn MT_TlQuadKey f1 f2 =
+(
+    local a = #(f1.x as integer, f1.y as integer, f1.z as integer)
+    for v in #(f2.x as integer, f2.y as integer, f2.z as integer) do appendIfUnique a v
+    sort a
+    local k = ""
+    for v in a do k += (v as string) + "_"
+    k
+)
+
+-- Bir taşın kırpılmış parçaları ayrı ayrı üretilir; ortak (çakışan) köşeleri birleştirilmezse taş birden çok element
+-- olur ve CoronaMultiMap (element başına) aynı tahtanın parçalarına farklı doku verir. v0: taştan önceki köşe sayısı,
+-- f0: yüz sayısı. Aralık dizinin sonunda olduğu için tekrarlar silinip yüzler yeniden numaralanır (UV köşeye paralel).
+fn MT_TlWeldRange acc v0 f0 eps =
+(
+    local vs = acc[1], fs = acc[2], tvs = acc[3]
+    local nv = vs.count
+    local keepV = #(), keepT = #(), newIdx = #()
+    for i = v0 + 1 to nv do
+    (
+        local p = vs[i]
+        local hit = 0
+        for k = 1 to keepV.count while hit == 0 do
+            if (abs (keepV[k].x - p.x)) < eps and (abs (keepV[k].y - p.y)) < eps and (abs (keepV[k].z - p.z)) < eps do hit = k
+        if hit == 0 do (append keepV p; append keepT tvs[i]; hit = keepV.count)
+        append newIdx (v0 + hit)
+    )
+    if keepV.count < nv - v0 do
+    (
+        vs.count = v0
+        tvs.count = v0
+        for k = 1 to keepV.count do (append vs keepV[k]; append tvs keepT[k])
+        for k = f0 + 1 to fs.count do
+        (
+            local f = fs[k]
+            fs[k] = [newIdx[f.x - v0], newIdx[f.y - v0], newIdx[f.z - v0]]
+        )
+        -- Parçalar arasındaki iç duvarlar artık aynı 4 köşeyi paylaşan dörtgen çiftleri: ikisi de silinir.
+        -- Duvar dörtgeni = ardışık iki üçgen (gizli kenar bayrakları 4 ve 1; MT_TlEmit böyle ekler)
+        local ids = acc[4], hid = acc[5]
+        local qf = #(), qk = #()
+        for k = f0 + 1 to fs.count - 1 where hid[k] == 4 and hid[k + 1] == 1 do
+        (
+            append qf k
+            append qk (MT_TlQuadKey fs[k] fs[k + 1])
+        )
+        local drop = #{}
+        for i = 1 to qk.count do
+            for j = i + 1 to qk.count where qk[i] == qk[j] and (qk[i].count > 0) do
+            (
+                drop[qf[i] - f0] = true; drop[qf[i] - f0 + 1] = true
+                drop[qf[j] - f0] = true; drop[qf[j] - f0 + 1] = true
+            )
+        if not drop.isEmpty do
+        (
+            local nf = #(), ni = #(), nh = #()
+            for i = 1 to fs.count - f0 where not drop[i] do (append nf fs[f0 + i]; append ni ids[f0 + i]; append nh hid[f0 + i])
+            fs.count = f0; ids.count = f0; hid.count = f0
+            for i = 1 to nf.count do (append fs nf[i]; append ids ni[i]; append hid nh[i])
+        )
+    )
+)
+
 -- Bir kaynak objeyi kaplar; dönüş #(bölge sayısı, taş sayısı)
 -- prm: #(desen, L, W, derz, bevel, yükseklik, sıra kayması %, parke min boy %, açı, offU, offV, yükseklik farkı %, ID sayısı,
---        rastgele UV, ters taraf, sıra kayması max %, min genişlik %, dönme sapması °, eğim °, rastgele UV çevirme)
-fn MT_TileSurface src prm acc =
+--        rastgele UV, ters taraf, sıra kayması max %, min genişlik %, dönme sapması °, eğim °, rastgele UV çevirme,
+--        UV fit (true: her taş UV'de 0..1))
+-- fsel: undefined (tüm obje) ya da snapshot mesh yüzlerinin bitarray'i (yalnızca seçili poligonlar kaplanır)
+fn MT_TileSurface src prm acc fsel =
 (
     local tmp = undefined
     local m = undefined
@@ -4273,6 +4348,9 @@ fn MT_TileSurface src prm acc =
 
     -- Yüz normalleri / merkezleri ve kenar komşuluğu
     local faceN = #(), faceC = #(), faceV = #()
+    -- Seçili poligonlar: diğer yüzler hiçbir bölgeye girmez
+    local inSel = #{}
+    if fsel != undefined do inSel = fsel
     for f = 1 to nf do
     (
         local fc = getFace m f
@@ -4292,7 +4370,7 @@ fn MT_TileSurface src prm acc =
 
     -- Düz bölgeler: aynı düzlemde ve kenardan bağlı yüzler
     local regionOf = #()
-    for f = 1 to nf do append regionOf 0
+    for f = 1 to nf do append regionOf (if fsel != undefined and not inSel[f] then -1 else 0)
     local regions = #()
     for f = 1 to nf where regionOf[f] == 0 and (length faceN[f]) > 0.5 do
     (
@@ -4334,6 +4412,7 @@ fn MT_TileSurface src prm acc =
     local off2 = [offU, offV, 0]
     local flipSide = prm[15]
     local rotJit = prm[18], tiltMax = prm[19], uvFlip = prm[20]
+    local uvFit = prm.count >= 21 and prm[21] == true
     for ri = 1 to regions.count do
     (
         local nr = normalize regions[ri][1]
@@ -4417,10 +4496,25 @@ fn MT_TileSurface src prm acc =
                         local uoff = if randUV then [random 0.0 1.0, random 0.0 1.0, 0] else [0, 0, 0]
                         local flU = if uvFlip and (random 0 1) == 1 then -1.0 else 1.0
                         local flV = if uvFlip and (random 0 1) == 1 then -1.0 else 1.0
-                        local uvInfo = #(tCen, tAxis, len, uoff, flU, flV)
+                        -- Fit: tahtanın (derz düşülmüş) kendi boy / en aralığı UV 0..1 olur; rastgele kaydırma uygulanmaz
+                        local fit = undefined
+                        if uvFit do
+                        (
+                            local tUp = [-tAxis.y, tAxis.x, 0]
+                            fit = #(1e30, -1e30, 1e30, -1e30)
+                            for q in tp do
+                            (
+                                local da = dot (q - tCen) tAxis, dp = dot (q - tCen) tUp
+                                fit[1] = amin fit[1] da; fit[2] = amax fit[2] da
+                                fit[3] = amin fit[3] dp; fit[4] = amax fit[4] dp
+                            )
+                            if fit[2] - fit[1] < 1e-6 or fit[4] - fit[3] < 1e-6 do fit = undefined
+                        )
+                        local uvInfo = #(tCen, tAxis, len, uoff, flU, flV, fit)
                         -- Eğim: üst yüz tahta boyunca hafifçe eğilir (taban yüzeyde kalır)
                         local slope = if tiltMax > 0 then tan (random (-tiltMax) tiltMax) else 0.0
                         local tiltInfo = #(tCen, tAxis, slope)
+                        local v0 = acc[1].count, f0 = acc[2].count
                         for pc in pieces do
                         (
                             local cl = MT_TlClean pc[1] pc[2] ((amin len wid) * 1e-4)
@@ -4428,6 +4522,7 @@ fn MT_TileSurface src prm acc =
                             local pbev = if (MT_TlInRadius cl[1]) < bev * 1.5 then 0.0 else bev
                             if cl[1].count >= 3 do MT_TlEmit acc cl[1] cl[2] pbev th frame uvInfo mid tiltInfo
                         )
+                        if pieces.count > 1 do MT_TlWeldRange acc v0 f0 ((amin len wid) * 1e-4)
                         nTiles += 1
                     )
                 )
@@ -4462,6 +4557,103 @@ fn MT_TlBuildMesh acc =
 
 fn MT_TlOldResults h = (for s in objects where (getUserProp s "MT_TileSrc") == h collect s)
 
+-- Kaynak, Modify panelinde poligon / element (mesh'te face) alt nesne modundaysa seçili yüzlerin anahtarı, yoksa ""
+fn MT_TlSelKey src =
+(
+    local key = ""
+    try
+    (
+        if selection.count == 1 and selection[1] == src and (getCommandPanelTaskMode()) == #modify and superClassOf src == GeometryClass do
+        (
+            local lvl = subObjectLevel
+            local cur = modPanel.getCurrentObject()
+            local minLvl = if (classOf cur == Editable_Poly or classOf cur == Edit_Poly or classOf cur == Poly_Select) then 4 else 3
+            if lvl != undefined and lvl >= minLvl do
+            (
+                local sel = getFaceSelection (snapshotAsMesh src)
+                if not sel.isEmpty do key = sel as string
+            )
+        )
+    )
+    catch (key = "")
+    key
+)
+
+-- Hedef listesine (kaynak, anahtar) çifti; aynısı varsa eklenmez
+fn MT_TlAddTarget lst src key =
+(
+    local dup = false
+    for t in lst where t[1] == src and t[2] == key do dup = true
+    if not dup do append lst #(src, key)
+)
+
+fn MT_TlFaceKeyOf r =
+(
+    local k = getUserProp r "MT_TileFaces"
+    if k == undefined then "" else k as string
+)
+
+-- İki yüz anahtarı çakışıyor mu ("" = tüm obje, her şeyle çakışır)
+fn MT_TlKeysOverlap a b =
+(
+    if a == "" or b == "" then true
+    else
+    (
+        local ba = try (execute a) catch undefined
+        local bb = try (execute b) catch undefined
+        if classOf ba != BitArray or classOf bb != BitArray then true else not (ba * bb).isEmpty
+    )
+)
+
+-- Kaynağın, verilen yüzlerle çakışan eski sonuçları (bağı koparılmış sonuçlar dahil değil)
+fn MT_TlOverlapping src key =
+(
+    local h = src.inode.handle
+    for r in (MT_TlOldResults h) where (MT_TlKeysOverlap key (MT_TlFaceKeyOf r)) collect r
+)
+
+-- Kaynağın tam olarak bu yüzlerden üretilmiş sonuçları
+fn MT_TlExact src key = (for r in (MT_TlOldResults src.inode.handle) where (MT_TlFaceKeyOf r) == key collect r)
+
+-- Panelin o anki Tiles ayarları ("ad:değer|..."); panel yoksa ""
+fn MT_TlSettingsStr = (if MT_UIAlive() then (try (MT_UI.TileSettings()) catch "") else "")
+
+-- Seçili taş sonucunun kayıtlı ayarlarını panele yükler (hiçbir şey yeniden üretilmez)
+fn MT_TlLoad =
+(
+    local src = undefined
+    for s in selection where src == undefined and (getUserProp s "MT_TileSet") != undefined do src = s
+    if src == undefined then
+    (
+        local any = false
+        for s in selection where (getUserProp s "MT_TileSrc") != undefined do any = true
+        if any then MaxTools_Status "Tiles  ·  These tiles were made with an older version (no saved settings). Generate them once to store them." type:#warn
+        else MaxTools_Status "Tiles  ·  Select tiles made with Tiles to load their settings." type:#warn
+    )
+    else if MT_UIAlive() do
+    (
+        local n = MT_UI.ApplyTileSettings ((getUserProp src "MT_TileSet") as string)
+        local tail = if (getUserProp src "MT_TileSrc") != undefined then ". Changes now update only the selected tiles." \
+                     else " (released tiles: select a surface and Generate to use these settings)."
+        MaxTools_Status ("Tiles  ·  Loaded " + n as string + " setting(s) from " + src.name + tail) type:#ok
+    )
+)
+
+-- Seçili taş sonuçlarının MaxTools bağını koparır: bir daha güncellenmez / silinmez
+fn MT_TlRelease =
+(
+    local n = 0
+    undo "Release Tiles" on
+        for s in selection where (getUserProp s "MT_TileSrc") != undefined do
+        (
+            deleteUserProp s "MT_TileSrc"
+            deleteUserProp s "MT_TileFaces"
+            n += 1
+        )
+    if n == 0 then MaxTools_Status "Tiles  ·  Select generated tiles to release." type:#warn
+    else MaxTools_Status ("Tiles  ·  " + n as string + " result(s) released: now normal objects, Tiles will not change them.") type:#ok
+)
+
 fn MT_TlDecode s def = MT_DecodeLen s def
 
 -- Birimsiz ondalık sayı ("0.5", "0,5"); geçersizse 0
@@ -4474,10 +4666,13 @@ fn MT_TlFloat s =
 -- Seçili yüzey(ler)i kaplar. o: panel değerleri (MT_Action toplar):
 -- #(desen, uzunluk, genişlik, derz, bevel, yükseklik, offU, offV [metin], brick %, parke min %, açı, yükseklik farkı %,
 --   ID sayısı, seed, rastgele UV, poly'ye çevir, kaynağı gizle, ters taraf,
---   sıra kayması max %, min genişlik %, dönme sapması °, eğim °, rastgele UV çevirme, ölçek %)
+--   sıra kayması max %, min genişlik %, dönme sapması °, eğim °, rastgele UV çevirme, ölçek %, UV modu (1 fit / 2 gerçek))
 fn MT_TileGenerate o =
 (
-    -- Seçili taş sonucu varsa kaynağına dön (ayar değiştirip tekrar basmak için; kaynak gizli olsa da)
+    -- Hedefler: #(kaynak, yüz anahtarı). Anahtar "" = tüm obje, "#{...}" = seçili poligonların (snapshot) yüzleri.
+    -- Seçili taş sonucu -> kendi kaynağı + kendi yüzleri (ayar değiştirip tekrar basmak için; kaynak gizli olsa da).
+    -- Kaynak alt nesne (poligon) modunda seçiliyse yalnızca seçili poligonlar kaplanır: aynı objenin başka duvarı
+    -- ayrı bir sonuç olur, eskisini silmez.
     local srcs = #()
     for s in selection do
     (
@@ -4485,15 +4680,15 @@ fn MT_TileGenerate o =
         if th != undefined then
         (
             local sn = maxOps.getNodeByHandle th
-            if sn != undefined and isValidNode sn do appendIfUnique srcs sn
+            local fk = getUserProp s "MT_TileFaces"
+            if fk == undefined or fk == "" do fk = ""
+            if sn != undefined and isValidNode sn do MT_TlAddTarget srcs sn (fk as string)
         )
-        else if (superClassOf s == GeometryClass or superClassOf s == Shape) and not (isGroupHead s) do appendIfUnique srcs s
+        else if (superClassOf s == GeometryClass or superClassOf s == Shape) and not (isGroupHead s) do
+            MT_TlAddTarget srcs s (MT_TlSelKey s)
     )
-    -- Canlı güncellemede seçim boşsa en son kaplanan yüzey(ler)
-    if srcs.count == 0 and MT_LiveRun and MT_TlLastSrcs != undefined do
-        srcs = for sn in MT_TlLastSrcs where isValidNode sn collect sn
-    -- Canlı güncelleme yalnızca zaten kaplanmış yüzeyleri günceller (yeni kaplama Generate ile)
-    if MT_LiveRun do srcs = for sn in srcs where (MT_TlOldResults sn.inode.handle).count > 0 collect sn
+    -- Canlı güncelleme yalnızca SEÇİLİ ve zaten kaplanmış hedefleri günceller (seçili olmayan eski işlere dokunmaz)
+    if MT_LiveRun do srcs = for t in srcs where (MT_TlExact t[1] t[2]).count > 0 collect t
     -- Scale %: uzunluk ve genişlik birlikte (oran korunur); derz / bevel / kalınlık ölçeklenmez
     local scl = (amax 1 o[24]) / 100.0
     local len = (MT_TlDecode o[2] 0) * scl
@@ -4511,11 +4706,13 @@ fn MT_TileGenerate o =
     else
     (
         local prm = #(o[1], len, wid, g, (amax 0 bevel), hgt, o[9], o[10], o[11], offU, offV, o[12], o[13], o[15], o[18], \
-                     o[19], o[20], (abs (MT_TlFloat o[21])), (abs (MT_TlFloat o[22])), o[23])
+                     o[19], o[20], (abs (MT_TlFloat o[21])), (abs (MT_TlFloat o[22])), o[23], \
+                     (o.count >= 25 and o[25] == 1))
         -- Kabaca taş sayısı tahmini: çok ağırsa sor
         local area = 0.0
-        for s in srcs do
+        for t in srcs do
         (
+            local s = t[1]
             local sm = if superClassOf s == Shape then undefined else snapshotAsMesh s
             if sm != undefined do (area += meshop.getFaceArea sm #{1..sm.numfaces}; delete sm)
         )
@@ -4530,32 +4727,52 @@ fn MT_TileGenerate o =
             )
             else go = queryBox ("This will create about " + est as string + " tiles and may take a while.\nContinue?") title:"MaxTools"
         )
+        -- Başka yüzeylerden üretilmiş sonuçlar da silinecekse (ör. poligon yerine tüm obje seçildi) sor
+        if go and not MT_LiveRun do
+        (
+            local other = 0
+            for t in srcs do other += (MT_TlOverlapping t[1] t[2]).count - (MT_TlExact t[1] t[2]).count
+            if other > 0 do go = queryBox ("This replaces " + other as string + " tile result(s) made on other polygons of " + \
+                "the same object.\nContinue?\n\n(To keep them: Release Selected, or tile only selected polygons.)") title:"MaxTools"
+        )
         if go do
         (
             MaxTools_Status (if MT_LiveRun then "Tiles  ·  Live update..." else "Tiles  ·  Generating...") type:#busy
-            MT_TlLastSrcs = srcs
             seed o[14]
             local made = #(), nReg = 0, nTil = 0
             undo "Generate Tiles" on
             (
-                for src in srcs do
+                for t in srcs do
                 (
-                    -- Bu kaynağın önceki sonucu silinir
+                    local src = t[1], fk = t[2]
                     local h = src.inode.handle
-                    delete (MT_TlOldResults h)
+                    -- Aynı yüzeyleri kaplayan önceki sonuç(lar) silinir; malzeme, ad ve layer yenisine geçer
+                    local old = MT_TlOverlapping src fk
+                    local keep = if old.count > 0 then #(old[1].material, old[1].name, old[1].layer) else undefined
+                    delete old
                     local acc = #(#(), #(), #(), #(), #())
-                    local res = MT_TileSurface src prm acc
+                    local res = MT_TileSurface src prm acc (if fk == "" then undefined else (execute fk))
                     nReg += res[1]
                     nTil += res[2]
                     if acc[2].count > 0 do
                     (
                         local tm = MT_TlBuildMesh acc
-                        tm.name = src.name + "_Tiles"
+                        tm.name = if keep != undefined then keep[2] else uniqueName (src.name + "_Tiles")
                         tm.wirecolor = color 196 172 140
                         centerPivot tm
                         setUserProp tm "MT_TileSrc" h
+                        setUserProp tm "MT_TileFaces" fk
+                        -- Panel ayarları sonuca yazılır: "Load from Selected" ile geri yüklenir
+                        local tset = MT_TlSettingsStr()
+                        if tset != "" do setUserProp tm "MT_TileSet" tset
+                        if keep != undefined do
+                        (
+                            if keep[1] != undefined do tm.material = keep[1]
+                            try (keep[3].addNode tm) catch()
+                        )
                         if o[16] do convertTo tm Editable_Poly
-                        if o[17] do hide src
+                        -- Kaynağı gizle yalnızca tüm obje kaplandıysa (seçili poligonlarda diğer duvarlar görünür kalmalı)
+                        if o[17] and fk == "" do hide src
                         append made tm
                     )
                 )
@@ -4564,7 +4781,336 @@ fn MT_TileGenerate o =
             MaxTools_Progress 100
             redrawViews()
             if made.count == 0 then MaxTools_Status "Tiles  ·  No flat surface found in the selection." type:#warn
-            else MaxTools_Status ("Tiles  ·  " + nTil as string + " tile(s) on " + nReg as string + " surface(s) of " + srcs.count as string + " object(s).") type:#ok
+            else MaxTools_Status ("Tiles  ·  " + nTil as string + " tile(s) on " + nReg as string + " surface(s), " + made.count as string + " result(s).") type:#ok
+        )
+    )
+)
+
+-- =========================================
+-- MULTITEXTURE (7. sayfa): kanal başına birden çok görselle CoronaLegacyMtl
+-- Bir kanalda birden çok görsel varsa CoronaMultiMap kullanılır. Tüm kanalların MultiMap'leri AYNI öğe sayısı,
+-- seed ve rastgeleleme moduyla kurulur: Corona seçimi yalnızca (seed, element/ID, öğe sayısı) ile yaptığı için
+-- varyasyon k her kanalda aynı yere düşer (Diffuse_2 + Gloss_2 + Normal_2). Max 2024 + Corona render ile doğrulandı.
+-- Görsel sayısı az olan kanal sırayla tekrarlanarak öğe sayısına tamamlanır.
+-- Her Generate YENİ bir materyal üretip seçime atar; sonra panelle bağı yoktur (ayrıntı Material Editor'de, damlalıkla).
+-- =========================================
+
+-- "a|b|c" -> var olan dosyalar
+fn MT_MtxSplit s =
+(
+    if s == undefined or s == "" then #()
+    else for f in (filterString s "|") where doesFileExist f collect f
+)
+
+fn MT_MtxFilesOf ch = (if MT_UIAlive() then MT_MtxSplit (MT_UI.MtxFiles ch) else #())
+
+-- Ondalık sayı ("0,8" / "0.8"); okunamazsa def
+fn MT_MtxNum s def =
+(
+    local str = trimLeft (trimRight (substituteString (s as string) "," "."))
+    local i = 1
+    while i <= str.count and (findString "0123456789.-+" str[i]) != undefined do i += 1
+    local v = if i > 1 then (substring str 1 (i - 1)) as float else undefined
+    if v == undefined then def else v
+)
+
+-- Tek görsel: CoronaBitmap. Veri haritaları (gloss / refl / bump / normal) doğrusal (raw) okunur.
+-- pl = #(UV tiling, döndürme derecesi); wAngle derece, UV'de saat yönünde döndürür
+fn MT_MtxBitmap f isData inv pl =
+(
+    local b = CoronaBitmap()
+    b.filename = f
+    b.name = getFilenameFile f
+    if isData do
+    (
+        try (b.colorSpaceStr = ColorPipelineMgr.DataColorSpace) catch()
+        try (b.gamma = 1.0) catch()
+    )
+    if inv do try (b.output.invert = true) catch()
+    if pl[1] != 1.0 do try (b.uvwScale = [pl[1], pl[1], 1]) catch()
+    if pl[2] != 0 do try (b.wAngle = pl[2]) catch()
+    b
+)
+
+-- Kanal haritası: görsel yok -> undefined, tek görsel -> bitmap, çok görsel -> n öğeli CoronaMultiMap
+fn MT_MtxChannel fl n isData inv pl rmode sd lbl =
+(
+    if fl.count == 0 then undefined
+    else if fl.count == 1 or n < 2 then MT_MtxBitmap fl[1] isData inv pl
+    else
+    (
+        local bms = for f in fl collect MT_MtxBitmap f isData inv pl
+        local mm = CoronaMultiMap()
+        mm.name = "MT " + lbl + " Multi"
+        mm.items = n
+        local tx = mm.texmaps
+        for k = 1 to n do tx[k] = bms[(mod (k - 1) bms.count) as integer + 1]
+        mm.texmaps = tx
+        mm.seed = sd
+        mm.randomizeInstance = (rmode == 3)
+        mm.randomizeMeshElement = (rmode == 1)
+        mm.randomizeMaterialId = (rmode == 2)
+        mm
+    )
+)
+
+-- Dosya adından materyal adı: kanal sözcükleri, sayılar ve çözünürlük (2k/4k) atılır
+fn MT_MtxNameFrom f =
+(
+    local skip = #("diff", "diffuse", "albedo", "basecolor", "base", "color", "col", "dif", "alb", "gloss", "glossiness", "gls", \
+                   "rough", "roughness", "rgh", "refl", "reflection", "spec", "specular", "normal", "nrm", "nor", "nml", "bump", \
+                   "height", "hgt", "disp", "gl", "dx", "opengl", "directx", "ao", "map", "tex", "texture", "jpg", "png")
+    local parts = filterString (getFilenameFile f) "_-. "
+    local keep = #()
+    for p in parts do
+    (
+        local lp = toLower p
+        local digits = 0
+        for k = 1 to lp.count where (findString "0123456789" lp[k]) != undefined do digits += 1
+        local isNum = digits == lp.count
+        local isRes = lp.count >= 2 and lp.count <= 3 and lp[lp.count] == "k" and digits == lp.count - 1
+        if not isNum and not isRes and (findItem skip lp) == 0 do append keep p
+    )
+    local s = ""
+    for i = 1 to keep.count do s += (if i > 1 then "_" else "") + keep[i]
+    if s == "" then "MT_MultiTexture" else s
+)
+
+-- a: #(diffFiles, reflFiles, glossFiles, bumpFiles, dAmt, rLvl, ior, rAmt, gloss, gAmt, gInv, bType(1 normal/2 bump),
+--      bStr, bFlip, rmode(1 element/2 mat ID/3 object), seed, tiling, matName, showInViewport, rotation 0/90/180/270,
+--      genGloss, genBump)
+-- genGloss / genBump: o kanala görsel yüklenmemişse diffuse haritasından türetilir: diffuse -> Max'in Color Correction
+-- haritası (saturation -100 = siyah beyaz, contrast 15; CoronaColorCorrect'in contrast'ı farklı çalışıyor, kullanıcı
+-- Max'inkini istedi) -> gloss ve bump yuvalarına AYNI color correction bağlanır.
+fn MT_MtxGenerate a =
+(
+    if CoronaLegacyMtl == undefined or CoronaMultiMap == undefined then
+    (
+        MaxTools_Status "MultiTexture  ·  Corona Renderer is required (CoronaLegacyMtl not found)." type:#error
+        return undefined
+    )
+    local sel = for o in selection where superclassOf o == GeometryClass and not (isGroupHead o) collect o
+    if sel.count == 0 then
+    (
+        MaxTools_Status "MultiTexture  ·  Select the objects that should get the material." type:#warn
+        return undefined
+    )
+    local fl = #(a[1], a[2], a[3], a[4])
+    local n = 1
+    for f in fl do n = amax n f.count
+    n = amin n 100
+    local rmode = a[15], sd = a[16], tl = a[17]
+    if tl <= 0 do tl = 1.0
+    local rot = if a.count >= 20 then a[20] else 0
+    local genGloss = a.count >= 21 and a[21] == true
+    local genBump = a.count >= 22 and a[22] == true
+    local pl = #(tl, rot)
+    local mat = undefined
+    local derived = #()
+    undo "MaxTools MultiTexture" on
+    (
+        mat = CoronaLegacyMtl()
+        local nm = trimLeft (trimRight a[18])
+        if nm == "" do
+        (
+            local first = undefined
+            for f in fl where first == undefined and f.count > 0 do first = f[1]
+            nm = if first == undefined then "MT_MultiTexture" else MT_MtxNameFrom first
+        )
+        mat.name = nm
+        -- Diffuse
+        mat.texmapDiffuse = MT_MtxChannel fl[1] n false false pl rmode sd "Diffuse"
+        mat.mapAmountDiffuse = a[5]
+        -- Diffuse'tan türetilen siyah beyaz harita (gloss ve bump ortak kullanır)
+        local cc = undefined
+        if mat.texmapDiffuse != undefined and ((genGloss and fl[3].count == 0) or (genBump and fl[4].count == 0)) do
+        (
+            cc = ColorCorrection()
+            cc.name = "MT Gloss/Bump from Diffuse"
+            cc.map = mat.texmapDiffuse
+            cc.saturation = -100.0
+            cc.contrast = 15.0
+        )
+        -- Reflection
+        mat.levelReflect = amax 0.0 (amin 1.0 a[6])
+        mat.fresnelIor = amax 1.0 (amin 999.0 a[7])
+        mat.texmapReflect = MT_MtxChannel fl[2] n true false pl rmode sd "Reflection"
+        mat.mapamountReflect = a[8]
+        -- Glossiness (roughness haritası tersine çevrilir)
+        mat.reflectGlossiness = amax 0.0 (amin 1.0 a[9])
+        local gm = MT_MtxChannel fl[3] n true a[11] pl rmode sd "Glossiness"
+        if gm == undefined and genGloss and cc != undefined do (gm = cc; append derived "glossiness")
+        mat.texmapReflectGlossiness = gm
+        mat.mapamountReflectGlossiness = a[10]
+        -- Bump: Normal -> CoronaNormal, B&W -> görsel doğrudan; türetilen her zaman B&W
+        local bm = MT_MtxChannel fl[4] n true false pl rmode sd "Bump"
+        if bm != undefined and a[12] == 1 do
+        (
+            local cn = CoronaNormal()
+            cn.name = "MT Normal"
+            cn.normalMap = bm
+            -- Corona görseli döndürünce normal yönlerini çevirmiyor: R/G burada döndürülür (2024 render ile ölçüldü).
+            -- CoronaNormal önce flip, sonra swap uygular. Saat yönünde 90: (x,y)->(y,-x) = swap + flip red;
+            -- 180: flip red + green; 270: swap + flip green. DirectX haritada green ayrıca bir kez çevrilir.
+            local fr = rot == 90 or rot == 180
+            local fg = rot == 180 or rot == 270
+            cn.swapRedGreen = rot == 90 or rot == 270
+            cn.flipred = fr
+            cn.flipgreen = (fg != a[14])
+            bm = cn
+        )
+        if bm == undefined and genBump and cc != undefined do (bm = cc; append derived "bump")
+        mat.texmapBump = bm
+        mat.mapamountBump = a[13]
+        for o in sel do o.material = mat
+        if a[19] and mat.texmapDiffuse != undefined do try (showTextureMap mat mat.texmapDiffuse on) catch()
+    )
+    redrawViews()
+
+    local modeTxt = (#("per element", "per material ID", "per object"))[rmode]
+    local msg = "MultiTexture  ·  Created '" + mat.name + "'"
+    if n > 1 then msg += " (" + n as string + " variations, " + modeTxt + ")" else msg += " (single maps)"
+    msg += ", assigned to " + sel.count as string + " object(s)."
+    if derived.count > 0 do
+    (
+        msg += "  From diffuse: "
+        for i = 1 to derived.count do msg += (if i > 1 then " + " else "") + derived[i]
+        msg += " (Color Correction in the material)."
+    )
+    -- Kanal sayıları farklıysa uyar: az olan kanal sırayla tekrarlanır
+    local uneven = false
+    for f in fl where f.count > 1 and f.count != n do uneven = true
+    if uneven then MaxTools_Status (msg + "  Channels have different image counts: shorter ones repeat in order.") type:#warn
+    else MaxTools_Status msg type:#ok
+    mat
+)
+
+-- =========================================
+-- UV'DEN DÜZ MESH (UV sayfası, "UV to Flat Mesh")
+-- UV yerleşimi düz bir mesh olur (<obje>_UVFlat). UV dikişleri geometri noktalarını böldüğü için orijinal obje Morpher
+-- hedefi olamaz (nokta sayısı / sırası farklı): aynı (bölünmüş) topolojide, orijinal şekildeki gizli ikiz
+-- (<obje>_UVFlat_3D) hedef olur. Düz mesh'te Morpher %0 = düz, %100 = orijinal şekil. Kullanıcı düz mesh üzerinde detay
+-- modelleyip Skin Wrap (kontrol = düz mesh) ile bağlar, Morpher'ı %100 yapınca detay şeklin üzerine oturur.
+-- =========================================
+
+-- Ortak topoloji ile mesh kurar: vs köşeler, fs yüzler, uvs (her köşenin UV'si), src kaynak snapshot (yüz özellikleri)
+fn MT_UVFlatBuild vs fs uvs src =
+(
+    local tm = mesh vertices:vs faces:fs
+    setNumTVerts tm uvs.count
+    for i = 1 to uvs.count do setTVert tm i uvs[i]
+    buildTVFaces tm
+    for f = 1 to fs.count do
+    (
+        setTVFace tm f fs[f]
+        setFaceMatID tm f (getFaceMatID src f)
+        setFaceSmoothGroup tm f (getFaceSmoothGroup src f)
+        for k = 1 to 3 do setEdgeVis tm f k (getEdgeVis src f k)
+    )
+    update tm
+    tm
+)
+
+-- Tek obje; dönüş: düz mesh düğümü ya da hata metni
+fn MT_UVFlatOne obj ch realSize addMorph =
+(
+    local m = snapshotAsMesh obj
+    if not (meshop.getMapSupport m ch) then "no UVs on map channel " + ch as string
+    else
+    (
+        local nf = m.numfaces
+        local nmv = meshop.getNumMapVerts m ch
+        local newIdx = for i = 1 to nmv collect 0
+        local order = #(), geoOf = #(), fs = #()
+        for f = 1 to nf do
+        (
+            local mf = meshop.getMapFace m ch f
+            local gf = getFace m f
+            local ta = #(mf.x as integer, mf.y as integer, mf.z as integer)
+            local ga = #(gf.x as integer, gf.y as integer, gf.z as integer)
+            for k = 1 to 3 where newIdx[ta[k]] == 0 do
+            (
+                append order ta[k]
+                append geoOf ga[k]
+                newIdx[ta[k]] = order.count
+            )
+            append fs [newIdx[ta[1]], newIdx[ta[2]], newIdx[ta[3]]]
+        )
+        -- Gerçek ölçü: UV alanı 3B yüzey alanına eşitlenir
+        local a3 = 0.0, auv = 0.0
+        for f = 1 to nf do
+        (
+            a3 += meshop.getFaceArea m f
+            local mf = meshop.getMapFace m ch f
+            local p1 = meshop.getMapVert m ch mf.x, p2 = meshop.getMapVert m ch mf.y, p3 = meshop.getMapVert m ch mf.z
+            auv += abs (((p2.x - p1.x) * (p3.y - p1.y) - (p3.x - p1.x) * (p2.y - p1.y)) / 2.0)
+        )
+        if auv < 1e-12 then "UVs have no area (not unwrapped?)"
+        else
+        (
+            local sc = if realSize then sqrt (a3 / auv) else 100.0
+            local uvs = for t in order collect (meshop.getMapVert m ch t)
+            local flatV = for u in uvs collect [u.x * sc, u.y * sc, 0]
+            local twinV = for g in geoOf collect (getVert m g)
+            -- Her iki mesh de kendi taban-merkezine göre (düğümler aynı yerde durur, Morpher yerinde dönüşür)
+            local fmin = [1e30, 1e30, 0], fmax = [-1e30, -1e30, 0]
+            for p in flatV do (fmin.x = amin fmin.x p.x; fmin.y = amin fmin.y p.y; fmax.x = amax fmax.x p.x; fmax.y = amax fmax.y p.y)
+            local fRef = [(fmin.x + fmax.x) / 2.0, (fmin.y + fmax.y) / 2.0, 0]
+            local tRef = [(obj.min.x + obj.max.x) / 2.0, (obj.min.y + obj.max.y) / 2.0, obj.min.z]
+            flatV = for p in flatV collect (p - fRef)
+            twinV = for p in twinV collect (p - tRef)
+            local flat = MT_UVFlatBuild flatV fs uvs m
+            local twin = MT_UVFlatBuild twinV fs uvs m
+            -- Orijinalin yanına: gerçek ölçü genişliğin yarısı + boşluk
+            local gap = 0.15 * (amax (obj.max.x - obj.min.x) (amax (obj.max.y - obj.min.y) (obj.max.z - obj.min.z)))
+            local pos = [obj.max.x + gap + (fmax.x - fmin.x) / 2.0, tRef.y, obj.min.z]
+            flat.pos = pos
+            twin.pos = pos
+            flat.name = if (getNodeByName (obj.name + "_UVFlat")) == undefined then obj.name + "_UVFlat" else uniqueName (obj.name + "_UVFlat")
+            twin.name = flat.name + "_3D"
+            flat.material = obj.material
+            twin.material = obj.material
+            flat.wirecolor = obj.wirecolor
+            twin.wirecolor = obj.wirecolor
+            convertToPoly flat
+            convertToPoly twin
+            twin.parent = flat
+            if addMorph do
+            (
+                local mo = Morpher()
+                addModifier flat mo
+                try (WM3_MC_BuildFromNode mo 1 twin) catch()
+            )
+            hide twin
+            flat
+        )
+    )
+)
+
+fn MT_UVFlat ch realSize addMorph =
+(
+    local objs = for o in selection where superClassOf o == GeometryClass and not (isGroupHead o) collect o
+    if objs.count == 0 then MaxTools_Status "UV to Flat Mesh  ·  Select unwrapped objects." type:#warn
+    else
+    (
+        local made = #(), errs = #()
+        undo "UV to Flat Mesh" on
+        (
+            for o in objs do
+            (
+                local r = MT_UVFlatOne o ch realSize addMorph
+                if isValidNode r then append made r else append errs (o.name + ": " + r as string)
+            )
+            if made.count > 0 do select made
+        )
+        redrawViews()
+        if made.count == 0 then MaxTools_Status ("UV to Flat Mesh  ·  " + errs[1]) type:#warn
+        else
+        (
+            local msg = "UV to Flat Mesh  ·  " + made.count as string + " flat mesh(es) created" + \
+                        (if addMorph then " (Morpher: 0% flat, 100% original shape)." else ".")
+            if errs.count > 0 do msg += "  Skipped " + errs[1] + (if errs.count > 1 then " ..." else "")
+            MaxTools_Status msg type:(if errs.count > 0 then #warn else #ok)
         )
     )
 )
@@ -4578,6 +5124,281 @@ fn MT_Num nm = (if MT_UIAlive() then MT_UI.GetInt nm else 0)
 fn MT_State nm = (if MT_UIAlive() then MT_UI.GetInt nm else 1)
 fn MT_Flag nm = (MT_UIAlive() and (MT_UI.GetInt nm) == 1)
 fn MT_Text nm = (if MT_UIAlive() then MT_UI.GetText nm else "")
+
+-- =========================================
+-- MACROS (8. sayfa): 3ds Max'in Macro Recorder'ı ile kayıt / oynatma
+-- Record: Macro Recorder bölmesine işaret satırı yazılır, kaydedici açılır (action 0 "40471", aç/kapa).
+-- Stop: kaydedici kapanır, bölmenin metni (Scintilla, C# SciText) işaretten sonrası okunur ve temizlenir:
+--   kayıt başında seçili objeler -> MT_McTarget / (MT_McSel i), kayıtta oluşan objeler -> (MT_McNew k) (handle sırasıyla).
+-- Böylece "select $Object003" gibi satırlar başka objede oynatılırken de doğru objeyi bulur.
+-- Kaydedicinin açık olup olmadığı Max'ten okunamıyor (isChecked çalışmıyor): hiçbir şey yakalanmazsa kullanıcı uyarılır.
+-- Makrolar <plugcfg>\MaxTools_Macros\<ad>.ms; "Make Button" -> macroScript (kategori "MaxTools Macros").
+-- =========================================
+global MT_McState      -- kayıt sürüyorsa #(işaret, başlangıç max handle, başta seçili adlar)
+global MT_McTarget, MT_McTargets, MT_McH0
+
+fn MT_McByHandle a b = a.inode.handle - b.inode.handle
+
+fn MT_McDir =
+(
+    local d = getDir #plugcfg + "\\MaxTools_Macros\\"
+    makeDir d all:true
+    d
+)
+
+fn MT_McMaxHandle =
+(
+    local mh = 0
+    for o in objects do mh = amax mh o.inode.handle
+    mh
+)
+
+-- İşareti içeren bölmede işaretten sonraki metin; bölme yoksa undefined. Arama C#'ta ve yalnızca bu Max'in pencerelerinde
+-- (eskiden masaüstündeki tüm pencerelerin metni soruluyordu: render alan başka bir Max cevap veremeyince kilitlenip kapandı).
+fn MT_McTextAfter mk = (if MT_UI.SciHas mk then MT_UI.SciAfter mk else undefined)
+
+fn MT_McRecord =
+(
+    if MT_McState != undefined then MaxTools_Status "Macros  ·  Already recording: press Stop first." type:#warn
+    else
+    (
+        local mk = "-- MT_MACRO_" + (timeStamp()) as string + "_" + (random 1000 9999) as string
+        MT_DiagWrite ("----- Macros Record  ·  " + localTime + "  panes: " + (MT_UI.SciCount()) as string)
+        format "%\n" mk to:macroRecorder
+        MT_DiagWrite "  marker written"
+        -- Bölme bulunamazsa Listener'ı bir kez açmak gerekir (Macro Recorder bölmesi onun içinde)
+        if (MT_McTextAfter mk) == undefined do
+        (
+            try (actionMan.executeAction 0 "40472") catch()
+            format "%\n" mk to:macroRecorder
+        )
+        if (MT_McTextAfter mk) == undefined then
+            MaxTools_Status "Macros  ·  Macro Recorder not found: open Scripting > MAXScript Listener once, then Record again." type:#error
+        else
+        (
+            MT_DiagWrite "  marker found, switching the Macro Recorder on"
+            actionMan.executeAction 0 "40471"
+            MT_DiagWrite "  Macro Recorder switched"
+            MT_McState = #(mk, MT_McMaxHandle(), (for o in selection collect o.name))
+            MT_UI.MacroSetRecording true
+            MaxTools_Status "Macros  ·  Recording: do your steps in 3ds Max, then press Stop." type:#busy
+        )
+    )
+)
+
+-- "$Ad" / "$'Ad boşluklu'" referanslarını değiştirir (nameMap: #(#(ad, yenisi), ...)); yalnız "$" (seçim) dokunulmaz
+fn MT_McRewriteLine ln nameMap =
+(
+    local res = "", i = 1, n = ln.count
+    local idch = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+    while i <= n do
+    (
+        local ch = ln[i]
+        if ch == "$" and i < n then
+        (
+            local nm = "", j = i + 1
+            if ln[j] == "'" then
+            (
+                j += 1
+                while j <= n and ln[j] != "'" do (nm += ln[j]; j += 1)
+                j += 1
+            )
+            else
+                while j <= n and (findString idch ln[j]) != undefined do (nm += ln[j]; j += 1)
+            local rep = undefined
+            for m in nameMap where rep == undefined and (stricmp m[1] nm) == 0 do rep = m[2]
+            if rep != undefined and nm != "" then (res += rep; i = j)
+            else (res += ch; i += 1)
+        )
+        else (res += ch; i += 1)
+    )
+    res
+)
+
+-- Ham kaydı oynatılabilir koda çevirir
+fn MT_McClean txt h0 selNames =
+(
+    local news = for o in objects where o.inode.handle > h0 collect o
+    qsort news MT_McByHandle
+    local nameMap = #()
+    for i = 1 to selNames.count do
+        append nameMap #(selNames[i], (if selNames.count == 1 then "MT_McTarget" else "(MT_McSel " + i as string + ")"))
+    for k = 1 to news.count do append nameMap #(news[k].name, "(MT_McNew " + k as string + ")")
+    local out = #()
+    for raw in (filterString txt "\n") do
+    (
+        local ln = trimRight (trimLeft raw "\r") "\r"
+        local t = trimLeft ln
+        local skip = t == "" or (matchPattern t pattern:"-- MT_MACRO_*") or (findString t "\"40471\"") != undefined or \
+                     (findString t "\"40472\"") != undefined or (matchPattern t pattern:"MT_UIAction \"mc*")
+        if not skip do append out (MT_McRewriteLine ln nameMap)
+    )
+    out
+)
+
+fn MT_McStop =
+(
+    if MT_McState == undefined then MaxTools_Status "Macros  ·  Not recording." type:#warn
+    else
+    (
+        MT_DiagWrite ("----- Macros Stop  ·  " + localTime)
+        actionMan.executeAction 0 "40471"
+        local st = MT_McState
+        MT_McState = undefined
+        MT_UI.MacroSetRecording false
+        local txt = MT_McTextAfter st[1]
+        MT_DiagWrite ("  read: " + (if txt == undefined then "marker not found" else (txt.count as string + " chars")))
+        local lines = if txt == undefined then #() else MT_McClean txt st[2] st[3]
+        if lines.count == 0 then
+            MaxTools_Status ("Macros  ·  Nothing was recorded. If the Macro Recorder was already on, Record switched it off " + \
+                "(and Stop back on): turn it off in Scripting > Macro Recorder, then Record again.") type:#warn
+        else
+        (
+            local code = "-- MaxTools macro. MT_McTarget = the object it runs on, (MT_McNew 1) = first object it creates.\n"
+            for l in lines do code += l + "\n"
+            MT_UI.MacroSetCode code
+            MaxTools_Status ("Macros  ·  Recorded " + lines.count as string + " step(s). Check them, give a name and press Save Macro.") type:#ok
+        )
+    )
+)
+
+fn MT_McSel i = (if MT_McTargets != undefined and i <= MT_McTargets.count then MT_McTargets[i] else undefined)
+
+-- Makro bu çalıştırmada oluşturduğu k. obje (handle sırası)
+fn MT_McNew k =
+(
+    local ns = for o in objects where o.inode.handle > MT_McH0 collect o
+    qsort ns MT_McByHandle
+    if k <= ns.count then ns[k] else undefined
+)
+
+-- Kodu çalıştırır: each = seçili her objede ayrı ayrı (her biri için seçilir, MT_McTarget = o)
+fn MT_McRun code each lbl =
+(
+    local targets = selection as array
+    local needMod = (findString code "modPanel") != undefined or (findString code "SubObject") != undefined or \
+                    (findString code "subobjectLevel") != undefined or (findString code "EditablePoly") != undefined
+    local runs = if each and targets.count > 0 then (for t in targets collect #(t)) else #(targets)
+    local done = 0, err = undefined
+    undo "MaxTools Macro" on
+    (
+        for r in runs while err == undefined do
+        (
+            MT_McTargets = r
+            MT_McTarget = if r.count > 0 then r[1] else undefined
+            MT_McH0 = MT_McMaxHandle()
+            if r.count > 0 then select r else clearSelection()
+            if needMod and r.count > 0 do try (max modify mode) catch()
+            try (execute code; done += 1)
+            catch (err = getCurrentException())
+            try (subobjectLevel = 0) catch()
+        )
+    )
+    redrawViews()
+    if err != undefined then
+        MaxTools_Status ("Macros  ·  '" + lbl + "' stopped on object " + (done + 1) as string + ": " + err) type:#error
+    else MaxTools_Status ("Macros  ·  '" + lbl + "' done" + (if runs.count > 1 then " on " + done as string + " objects." else ".")) type:#ok
+)
+
+fn MT_McSafeName s =
+(
+    local r = ""
+    for i = 1 to s.count do r += (if (findString "\\/:*?\"<>|" s[i]) != undefined then "_" else s[i])
+    trimLeft (trimRight r)
+)
+
+fn MT_McRefresh sel:"" =
+(
+    if MT_UIAlive() do
+    (
+        local fs = getFiles (MT_McDir() + "*.ms")
+        sort fs
+        local s = ""
+        for f in fs do s += (if s == "" then "" else "|") + (getFilenameFile f)
+        MT_UI.MacroSetList s sel
+    )
+)
+
+fn MT_McReadFile f = (dotNetClass "System.IO.File").ReadAllText f
+
+fn MT_McSave =
+(
+    local nm = MT_McSafeName (MT_Text "mcName")
+    local code = MT_Text "mcCode"
+    if nm == "" then MaxTools_Status "Macros  ·  Give the macro a name." type:#warn
+    else if (trimLeft (trimRight code)) == "" then MaxTools_Status "Macros  ·  Nothing to save: record some steps first." type:#warn
+    else
+    (
+        local f = MT_McDir() + nm + ".ms"
+        if not (doesFileExist f) or (queryBox ("Replace the macro '" + nm + "'?") title:"MaxTools") do
+        (
+            (dotNetClass "System.IO.File").WriteAllText f code (dotNetObject "System.Text.UTF8Encoding" true)
+            MT_McRefresh sel:nm
+            MaxTools_Status ("Macros  ·  Saved '" + nm + "'.") type:#ok
+        )
+    )
+)
+
+fn MT_McSelFile =
+(
+    local nm = MT_UI.MacroSelected()
+    if nm == "" then undefined else (MT_McDir() + nm + ".ms")
+)
+
+fn MT_McPlayFile f each =
+(
+    if f == undefined or not (doesFileExist f) then MaxTools_Status "Macros  ·  Select a macro in the list." type:#warn
+    else MT_McRun (MT_McReadFile f) each (getFilenameFile f)
+)
+
+fn MT_McEdit =
+(
+    local f = MT_McSelFile()
+    if f == undefined then MaxTools_Status "Macros  ·  Select a macro in the list." type:#warn
+    else
+    (
+        MT_UI.MacroSetCode (MT_McReadFile f)
+        MT_UI.MacroSetName (getFilenameFile f)
+        MaxTools_Status ("Macros  ·  '" + (getFilenameFile f) + "' loaded into Recorded Steps: edit, then Save Macro.") type:#ok
+    )
+)
+
+fn MT_McDelete =
+(
+    local f = MT_McSelFile()
+    if f == undefined then MaxTools_Status "Macros  ·  Select a macro in the list." type:#warn
+    else if queryBox ("Delete the macro '" + (getFilenameFile f) + "'?") title:"MaxTools" do
+    (
+        deleteFile f
+        MT_McRefresh()
+        MaxTools_Status ("Macros  ·  Deleted '" + (getFilenameFile f) + "'.") type:#ok
+    )
+)
+
+-- 3ds Max action (macroScript) olarak kaydeder; dosyayı oynatır (makro sonra düzenlenirse buton da güncel kalır)
+fn MT_McMakeButton =
+(
+    local f = MT_McSelFile()
+    if f == undefined then MaxTools_Status "Macros  ·  Select a macro in the list." type:#warn
+    else
+    (
+        local nm = getFilenameFile f
+        local id = "MTM_"
+        for i = 1 to nm.count do id += (if (findString "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" nm[i]) != undefined then nm[i] else "_")
+        local q = substituteString nm "\"" "'"
+        local openId = "MaxTools" + "_Open"   -- panelin açılış action'ı (MaxTools_Install.ms tanımlar)
+        local src = "macroScript " + id + " category:\"MaxTools Macros\" buttonText:\"" + q + "\" tooltip:\"MaxTools macro: " + q + "\"\n(\n" + \
+                    "    if MT_McPlayFile == undefined do macros.run \"MaxTools\" \"" + openId + "\"\n" + \
+                    "    if MT_McPlayFile != undefined do MT_McPlayFile @\"" + f + "\" true\n)\n"
+        try
+        (
+            execute src
+            MaxTools_Status ("Macros  ·  Button '" + nm + "' created: Customize > Customize User Interface > category 'MaxTools Macros'.") type:#ok
+        )
+        catch (MaxTools_Status ("Macros  ·  Could not create the button: " + (getCurrentException())) type:#error)
+    )
+)
+
 
 fn MT_Action id =
 (
@@ -4605,12 +5426,29 @@ fn MT_Action id =
         "instSrc":   MT_InstPickSource()
         "instMake":  MT_MakeInstances (MT_Flag "instMat")
         "instSel":   MT_SelectInstances()
+        "tlRelease": MT_TlRelease()
+        "mcRec":     MT_McRecord()
+        "mcStop":    MT_McStop()
+        "mcSave":    MT_McSave()
+        "mcTest":    MT_McRun (MT_Text "mcCode") (MT_Flag "mcEach") "Recorded Steps"
+        "mcPlay":    MT_McPlayFile (MT_McSelFile()) (MT_Flag "mcEach")
+        "mcEdit":    MT_McEdit()
+        "mcDel":     MT_McDelete()
+        "mcBtn":     MT_McMakeButton()
+        "tlLoad":    MT_TlLoad()
         "tlGen":     MT_TileGenerate #((MT_State "tlPat"), (MT_Text "tlLen"), (MT_Text "tlWid"), (MT_Text "tlGrout"), (MT_Text "tlBevel"), \
                                       (MT_Text "tlHeight"), (MT_Text "tlOffU"), (MT_Text "tlOffV"), (MT_Num "tlBrick"), (MT_Num "tlMinLen"), \
                                       (MT_Num "tlRot"), (MT_Num "tlHVar"), (MT_Num "tlIDs"), (MT_Num "tlSeed"), (MT_Flag "tlRandUV"), \
                                       (MT_Flag "tlPoly"), (MT_Flag "tlHide"), (MT_Flag "tlFlip"), (MT_Num "tlBrickMax"), \
                                       (MT_Num "tlMinW"), (MT_Text "tlRotJit"), (MT_Text "tlTilt"), (MT_Flag "tlUVFlip"), \
-                                      (MT_Num "tlScale"))
+                                      (MT_Num "tlScale"), (MT_State "tlUV"))
+        "mtxGen":    MT_MtxGenerate #((MT_MtxFilesOf 0), (MT_MtxFilesOf 1), (MT_MtxFilesOf 2), (MT_MtxFilesOf 3), \
+                                     (MT_Num "mtxDAmt"), (MT_MtxNum (MT_Text "mtxRLvl") 1.0), (MT_MtxNum (MT_Text "mtxIor") 1.52), \
+                                     (MT_Num "mtxRAmt"), (MT_MtxNum (MT_Text "mtxGloss") 0.8), (MT_Num "mtxGAmt"), (MT_Flag "mtxGInv"), \
+                                     (MT_State "mtxBType"), (MT_MtxNum (MT_Text "mtxBStr") 1.0), (MT_Flag "mtxBFlip"), \
+                                     (MT_State "mtxMode"), (MT_Num "mtxSeed"), (MT_MtxNum (MT_Text "mtxTile") 1.0), \
+                                     (MT_Text "mtxName"), (MT_Flag "mtxView"), ((MT_State "mtxRot") - 1) * 90, \
+                                     (MT_Flag "mtxGGen"), (MT_Flag "mtxBGen"))
         "mtidRand":  MT_RandomMatIDs (MT_State "mtidMode") (MT_Num "mtidMax")
         "wcRand":    MT_RandomWirecolor (MT_State "wcScope") (MT_Flag "wcGroup")
         "uvAll":     MT_UVRandomAll()
@@ -4622,6 +5460,7 @@ fn MT_Action id =
         "autoUnwrap": MT_UV_AutoUnwrap (MT_State "uvAutoMode") (MT_Num "uvAngle")
         "peel":      MT_UV_Peel()
         "straight":  MT_UV_Straighten (MT_State "uvDir") (MT_Flag "uvRect")
+        "uvFlat":    MT_UVFlat (MT_Num "uvfCh") (MT_Flag "uvfReal") (MT_Flag "uvfMorph")
         "pack":      MT_UV_PackMax (#(512, 1024, 2048, 4096))[MT_State "uvTex"] (MT_Num "uvPad") (MT_State "uvRotMode") (MT_Flag "uvEq")
         "nameFix":   MT_NameAddFix (MT_Text "nmPre") (MT_Text "nmSuf")
         "nameRen":   MT_NameRename (MT_Text "nmBase") (MT_Num "nmStart") (MT_Num "nmPad")
@@ -4659,6 +5498,9 @@ fn MT_UIAction id =
     -- "<id>Live": Live update açıkken değer değişince C# gönderir; aynı eylem, ama soru sormadan
     MT_LiveRun = id.count > 4 and (substring id (id.count - 3) 4) == "Live"
     if MT_LiveRun do id = substring id 1 (id.count - 4)
+    -- Makro kaydı sürerken MaxTools butonları da kayda girer (panel değerleri oynatma anında okunur)
+    if MT_McState != undefined and not MT_LiveRun and (substring id 1 2) != "mc" do
+        try (format "MT_UIAction \"%\"\n" id to:macroRecorder) catch()
     try (MT_Action id)
     catch
     (
@@ -4787,6 +5629,7 @@ fn MT_Build =
         MT_UI.ShowWith hwnd px py
         MT_CableRefreshUI()
         MT_InstShowSource()
+        MT_McRefresh()
 
         -- Online güncelleme: açılışta arka planda sessiz kontrol (MaxTools.ini > [Update] AutoCheck=false ile kapatılır)
         MT_UI.ConfigureUpdates MT_UpdateBase MT_ScriptDir MT_BuildNum

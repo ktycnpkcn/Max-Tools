@@ -116,6 +116,9 @@ UV  (works on an Unwrap UVW modifier)
    Pack                   Shape-based packer: islands fill gaps, fixed pixel padding,
                           rotation None / 90 / Free, optional texel density equalizing
    Straighten             Align shells, rectangularize strip shells
+   UV to Flat Mesh        Creates a flat copy of the model laid out by its UVs (real-world size) with a
+                          Morpher: 0% flat, 100% original shape. Model details on the flat mesh, add
+                          Skin Wrap (control object: the flat mesh), then set the Morpher to 100%.
 
 Naming
    Prefix / Suffix, Rename + Number, Find / Replace, Clean Names
@@ -142,6 +145,41 @@ Tiles
                           row offset, min length / width, rotation, offset, flip side,
                           per-tile height / rotation / tilt variation, random material IDs,
                           random UV offset / flip. Select the result and generate again to update.
+                          Select polygons (Polygon mode) to tile only those walls / floors: each
+                          selection becomes its own result, other walls of the object stay as they are.
+                          A new result keeps the material, name and layer of the one it replaces.
+                          Release Selected: the tiles become normal objects that Tiles never changes.
+                          Load from Selected: puts the settings of the selected tiles back into the
+                          panel, so changes update only those tiles.
+                          UV "Fit per tile" (default): every board gets the whole texture (UV 0..1,
+                          cut boards show their part) - for one-board textures and MultiTexture.
+                          "Real size": one texture repeat = tile length, for continuous textures.
+
+MultiTexture  (needs Corona Renderer)
+   Texture maps           Drop images (or a folder) on Diffuse, Reflection, Glossiness and Bump,
+                          or click to browse. Several images in a channel = random variations.
+                          Drop a whole texture set on "Texture Set": files are sorted by name
+                          (albedo / basecolor, specular, gloss / roughness, normal / height);
+                          roughness maps are inverted, DirectX normal maps get "Flip green".
+   Generate Material      CoronaLegacyMtl with reflection level, IOR, glossiness, bump strength and
+                          map amount %, UV tiling and texture rotation (0 / 90 / 180 / 270; normal
+                          maps are corrected so lighting stays right), assigned to the selected objects.
+                          Variations are random per element, material ID or object and stay matched
+                          across channels (Diffuse 2 always comes with Gloss 2 and Normal 2).
+                          No gloss / bump map: "From diffuse" builds them from a black & white Color
+                          Correction of the diffuse. Every Generate makes a new material; fine-tune it
+                          in the Material Editor.
+
+Macros
+   Record / Stop          Records your steps with 3ds Max's Macro Recorder (modifiers and their values,
+                          move / rotate / scale, Editable Poly operations, MaxTools buttons...).
+                          Objects that were selected and objects created while recording are
+                          replayed on the current selection, so a macro works on other objects too.
+                          Note: polygon selections are recorded by number, so they repeat correctly
+                          only on objects with the same topology.
+   My Macros              Save, edit, delete and Play (optionally on each selected object, one undo).
+                          Make Button: a 3ds Max action in category "MaxTools Macros" for toolbars,
+                          quad menus or hotkeys (Customize > Customize User Interface).
 
 TROUBLESHOOTING
 ---------------

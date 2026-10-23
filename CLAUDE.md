@@ -82,6 +82,12 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
 - `where`, `by`, `off` anahtar kelime, değişken adı olmaz. `fN` = `fn`! (büyük/küçük harf duyarsız)
 - **`units.decodeValue` Türkçe Windows'ta ondalığı yanlış okur** ("1.5cm"→1, "0.4cm"→0, "1.2m"→100). Birimli
   uzunluk için HER ZAMAN `MT_DecodeLen s def` kullan (sayıyı kendisi okur, Max'ten yalnızca "1<birim>" çarpanını alır).
+- Batch'te render alırken `renderers.current = Default_Scanline_Renderer()` yap: kullanıcının varsayılanı Corona, geçiş
+  sınırı olmadan render bitmiyor (Corona testi gerekiyorsa `progressive_passLimit` ver).
+
+## UV sayfası: UV to Flat Mesh (`MT_UVFlat`)
+- UV yerleşimini düz mesh yapar (gerçek ölçü) + aynı topolojide gizli 3B ikiz + Morpher (%0 düz, %100 şekil). Orijinal
+  obje Morpher hedefi OLAMAZ (UV dikişleri noktaları böler). Ayrıntı ARCHITECTURE §8.2.
 
 ## Tiles sayfası (6. sayfa, `MT_Tl*` / `MT_TileGenerate`)
 - Kaynağın snapshot'ından aynı düzlemde + kenardan bağlı yüzler bölge olur (`Dictionary` kenar haritası); desen
@@ -89,9 +95,30 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
   kenar bevel alır, kesik kenar almaz). Tamamı içerideki taş tek parça kalır. Duvarda U yatay, V yukarı (dünyaya bağlı).
 - Bevel güvenliği: sivri köşede inset noktası en fazla 3*bevel kayar; iç yarıçapı < 1.5*bevel parçaya bevel yok
   (yoksa dev yüz oluşup görüntüyü kaplıyordu).
-- Sonuç `<kaynak>_Tiles` + `MT_TileSrc` = kaynak handle; seçili taş objesiyle Generate kaynağı bulup yeniden üretir.
+- Sonuç `<kaynak>_Tiles###` + `MT_TileSrc` = kaynak handle + `MT_TileFaces` = kaplanan yüzler ("" tüm obje). Poligon
+  modunda yalnızca seçili poligonlar kaplanır (aynı objenin başka duvarı ayrı sonuç). Seçili sonuçla Generate onu yeniden
+  üretir (materyal/ad/layer korunur). Live yalnızca seçili + birebir aynı yüzlü sonuca dokunur. Release Selected bağı koparır.
+  Her sonuç ayarlarını `MT_TileSet` user prop'unda saklar; Load from Selected panele geri yükler (Live tetiklenmez).
+- UV "Fit per tile" (varsayılan): her taş UV 0..1 (MultiTexture tek tahta dokuları için). Kesik taşın parçaları
+  `MT_TlWeldRange` ile tek elemente birleşir (MultiMap element başına doku seçer).
 - Test: 3dsmaxbatch ile render alınabilir (`render camera:... outputfile:... vfb:false`); derz/bevel görsel kontrolü için
   taban rengini kırmızı yap.
+
+## MultiTexture sayfası (7. sayfa, `MT_Mtx*`) — Corona gerekir
+- Kanal başına birden çok görsel → her kanal `CoronaMultiMap`; hepsi AYNI öğe sayısı + seed + mod ile kurulur, böylece
+  varyasyonlar kanallar arasında eşleşir (Corona seçimi içerikten bağımsız; 2024 render ile doğrulandı). Ayrıntı ARCHITECTURE §8.7.
+- Live YOK; her Generate yeni materyal üretip atar, sonra panelle bağı yok (kullanıcı kararı). Gloss/bump yüklenmemişse
+  diffuse → Max'in Color Correction haritası (sat -100, contrast 15; CoronaColorCorrect değil) ikisine birden bağlanır. Veri haritaları `colorSpaceStr` = raw + `gamma = 1.0`
+  (Gamma modunda yalnızca gamma etkili). Döndürmede normal map R/G'si `CoronaNormal` swap/flip ile düzeltilir (Corona yapmıyor).
+- **Corona render testi yalnızca Max 2024 batch'inde** (`...\3ds Max 2024\3dsmaxbatch.exe`); 2026'da Corona render açılmaz.
+
+## Macros sayfası (8. sayfa, `MT_Mc*`)
+- Kayıt Max'in Macro Recorder'ı: bölmeye işaret yaz + `actionMan.executeAction 0 "40471"` (aç/kapa); Stop'ta bölme metni
+  C# `SciAfter` ile okunur. **Yalnızca kendi sürecinin pencereleri (EnumWindows+PID), Unicode WM_GETTEXT, zaman aşımlı**:
+  masaüstü taraması başka (render alan) Max yüzünden kilitlenip çöktü; SCI_GETTEXT (UTF-16, yarım tampon) belleği taşırıp
+  çöktü; UIAccessor.GetWindowText metni kesiyor. Kaydedicinin açık olup olmadığı okunamıyor.
+- Temizlemede `$Ad` → `MT_McTarget` (başta seçili) / `(MT_McNew k)` (kayıtta oluşan); oynatma seçili her objede ayrı.
+- Arayüzsüz Max'te UI action'ları (40471, 50001...) süreci çökertir: batch testinde etkisiz yap. Ayrıntı ARCHITECTURE §8.8.
 
 ## Doğrulama (her değişiklikten sonra)
 1. `powershell -File dev\check.ps1` → ileri referans, tanımsız MT_ fonksiyonu, büyük/küçük çakışma, anahtar kelime,

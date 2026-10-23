@@ -1,7 +1,7 @@
 # MaxTools — Teknik Mimari (tam referans)
 
 > Bu doküman yeni bir Claude oturumunun projeyi sıfırdan, eksiksiz anlaması için yazıldı.
-> Kısa kurallar ve tuzaklar `CLAUDE.md`'de; burası ayrıntılı referans. Son güncelleme: v4.6 · build 35 (2026-10-11).
+> Kısa kurallar ve tuzaklar `CLAUDE.md`'de; burası ayrıntılı referans. Son güncelleme: v4.7 · build 36 (2026-10-11).
 
 ---
 
@@ -15,7 +15,7 @@
 - **Depo / dağıtım:** https://github.com/ktycnpkcn/Max-Tools (public, `main`). Çalışma klasörü = git deposu =
   kullanıcının Max'inin yüklediği kurulum: `D:\3Ds Max Element Detach\Max Tools`. Kullanıcılar panel açılışında
   `raw.githubusercontent.com/.../main/version.json` okuyup daha büyük build varsa güncellenir.
-- **Sürüm:** `MaxTools.ms` başında `MT_Version` ("v4.6  ·  build 35") ve `MT_BuildNum` (35). `dev\check.ps1` ikisinin
+- **Sürüm:** `MaxTools.ms` başında `MT_Version` ("v4.7  ·  build 36") ve `MT_BuildNum` (36). `dev\check.ps1` ikisinin
   build numarasının tuttuğunu kontrol eder.
 
 ## 2. Dosya yapısı
@@ -85,7 +85,7 @@ Kurulum dışı yollar (kullanıcı makinesi):
 sayı; Segment: 1..n; Toggle: 1/0), `GetText(name)`, `SetLabelText(key,text)`, `ConfigureUpdates(base,dir,build)`,
 `CheckForUpdates(silent)`, `LastX/LastY/LastW/LastH/Page` (kapanışta ini'ye), Kablo: `CableArg(i)`,
 `CableSetRoutes(csv,cur)`, `CableSetList(items)`, `CableSelNames()`, `CableNames()`, `CableShow(data,label,pointMode)`,
-`CablePointMoved()`.
+`CablePointMoved()`, MultiTexture: `MtxFiles(ch)` (0 Diffuse, 1 Reflection, 2 Glossiness, 3 Bump; "a|b|c").
 
 ### MAXScript tarafı
 - `MT_Num/MT_State/MT_Flag/MT_Text name` panel değerini okur (panel yoksa varsayılan).
@@ -99,7 +99,7 @@ sayı; Segment: 1..n; Toggle: 1/0), `GetText(name)`, `SetLabelText(key,text)`, `
 
 - **Pencere:** kenarlıksız, `WM_NCHITTEST` ile kenardan boyutlandırma, sol menü + başlık + içerik + durum çubuğu.
   `#if MAXFORM` `MaxCustomControls.MaxForm`, değilse `Form`. Koyu tema renkleri sınıf başında (`cBg, cCard, cAccent`...).
-- **Sayfalar:** `PageCount = 6`: 1 Modeling, 2 UV, 3 Naming, 4 LOD & Collision, 5 Cables, 6 Tiles. `PageInfo` (başlık/alt
+- **Sayfalar:** `PageCount = 8`: 1 Modeling, 2 UV, 3 Naming, 4 LOD & Collision, 5 Cables, 6 Tiles, 7 MultiTexture, 8 Macros. `PageInfo` (başlık/alt
   başlık), `PageIcons` (Segoe MDL2). `NewPage(idx)` → `NoJumpPanel` (AutoScroll; `ScrollToControl` override: odak
   değişince sayfa zıplamasın — yoksa tıklanan buton imlecin altından kayıyordu).
 - **Kart / bölüm:** `Card(pg, col, title, sub, h)` 305px kart; `col` 2 sütunlu düzende tercih. `Section(pg, "Title")`
@@ -127,12 +127,13 @@ sayı; Segment: 1..n; Toggle: 1/0), `GetText(name)`, `SetLabelText(key,text)`, `
 ## 7. Live update (canlı güncelleme)
 
 - Kartlarda `LiveToggle` ("Live update"): `tlLive` (Tiles, varsayılan açık), `cblLive` (Cables, açık), `uvwLive` (UVW Map,
-  kapalı), `lodLive` (LOD, kapalı), `colLive` (Collision, kapalı).
+  kapalı), `lodLive` (LOD, kapalı), `colLive` (Collision, kapalı). MultiTexture'da Live YOK (kullanıcı istemedi: her sahne
+  objesi için ayrı materyal üretilebilsin).
 - `LiveTrigger(name)`: ada göre grup (`tl*`→tlGen, `uvw*`→uvwApply, `lod*`→lod, `col*`→col, kablo notify anahtarları→cblGen);
   anahtar açıksa `liveTimer` (350 ms) yeniden başlar → tick'te `Exec("MT_UIAction \"<act>Live\"")` (arka arkaya
   değişikliklerde tek çalışma).
 - MAXScript'te `MT_LiveRun = true` iken: onay pencereleri açılmaz; **yalnızca zaten üretilmiş sonuçlar güncellenir**
-  (Tiles: `MT_TileSrc` bağlı sonuç olmalı, seçim boşsa `MT_TlLastSrcs`; Cables: rotanın kablosu olmalı; LOD: `MT_LODSrc`;
+  (Tiles: yalnızca SEÇİLİ sonuç ya da birebir aynı yüzlerden sonucu olan seçili kaynak — seçim boşken eski işlere dokunmaz; Cables: rotanın kablosu olmalı; LOD: `MT_LODSrc`;
   Collision: `MT_ColSrc`). Çok ağır Tiles (>20000 taş) canlıda atlanır.
 - **Kablo noktası taşıma:** `MT_CableWatch` tüm `CablePoint_*` dummy'lerine `when transform ... changes id:#MTCablePts
   handleAt:#redrawViews obj do MT_CableMoved obj` bağlar (her `MT_CableRefreshUI`'de yeniden). `MT_CableMoved` rotayı
@@ -161,6 +162,14 @@ sayı; Segment: 1..n; Toggle: 1/0), `GetText(name)`, `SetLabelText(key,text)`, `
 Seams (`seamAdd/seamDel/seamClear/peel`), Hard Edge (`selHard`, `autoUnwrap` — Smoothing/By Angle), Pack (`pack`→
 `MT_UV_PackMax` C# raster paketleyici, padding, rotation, texel eşitleme), Straighten (`straight`). Teknik notlar
 CLAUDE.md'de (Unwrap kenar numaraları, `MT_UV_PolyToUnwrapEdges`, `MT_UV_PrimeSeams`, quickPeel yok).
+
+**UV to Flat Mesh** (`uvFlat` → `MT_UVFlat ch realSize addMorph`, ayarlar uvfCh / uvfReal / uvfMorph): snapshot'ın
+map kanalı yüzlerinden yeni topoloji (her kullanılan map vertex'i bir köşe; UV dikişleri böylece bölünür). İki mesh aynı
+yüz listesiyle kurulur (`MT_UVFlatBuild`: UV, mat ID, smoothing, kenar görünürlüğü korunur → Poly'de dörtgenler kalır):
+`<obje>_UVFlat` köşeler = UV × ölçek (gerçek ölçü: ölçek = √(3B alan / UV alanı)), `<obje>_UVFlat_3D` köşeler = orijinal
+3B konumlar (gizli, düz mesh'in çocuğu). Düz mesh'e Morpher, kanal 1 = ikiz (`WM3_MC_BuildFromNode`): orijinal obje hedef
+olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkezine göre kurulur, düğümler aynı noktada
+(orijinalin sağında) durur → Morpher yerinde dönüşür. 2024 testi: alan birebir, %100'de ikizle fark < 1e-5.
 
 ### 8.3 Naming
 `nameFix` (prefix/suffix, hazır listeler), `nameClean`, `nameRen` (Name_01..), `nameRep` (find/replace).
@@ -200,11 +209,92 @@ CLAUDE.md'de (Unwrap kenar numaraları, `MT_UV_PolyToUnwrapEdges`, `MT_UV_PrimeS
   (gerçek kenar = bevel, kesik kenar = düz); tamamı içerideyse tek parça.
 - **Hacim** (`MT_TlEmit`): halkalar taban/bevel/üst, kenar başına inset (`MT_TlInset`, sivri köşe 3*bevel sınırı,
   dar parçada bevel yok), eğim (Tilt), dönme sapması, UV (taş ekseninde, rastgele kaydırma/çevirme), rastgele Material ID.
-  Mesh `MT_TlBuildMesh` (gizli köşegenler) → isteğe bağlı Editable Poly. Sonuç `<kaynak>_Tiles` + `MT_TileSrc`.
+  Mesh `MT_TlBuildMesh` (gizli köşegenler) → isteğe bağlı Editable Poly. Sonuç `<kaynak>_Tiles###` + `MT_TileSrc`.
+- **Hedef = (kaynak, yüz anahtarı)** (`MT_TlAddTarget`). Anahtar "" = tüm obje; kaynak Modify panelinde poligon / element
+  (mesh'te face) alt nesne modundaysa `MT_TlSelKey` = snapshot'ın yüz seçimi (`getFaceSelection (snapshotAsMesh)`, poligon
+  seçimini korur) → `MT_TileSurface ... fsel` yalnızca o yüzleri bölgelere alır. Sonuçta `MT_TileFaces` = anahtar.
+  Seçili sonuç → kendi kaynağı + kendi anahtarı. Aynı objenin başka duvarı ayrı sonuç olur, eskisini silmez.
+- **Değiştirme:** Generate, anahtarı ÇAKIŞAN eski sonuçları (`MT_TlOverlapping`; "" her şeyle çakışır) siler; farklı
+  anahtarlı olanlar da silinecekse önce sorar. Yeni sonuç eskisinin materyalini, adını ve layer'ını alır (MultiTexture
+  materyali kaybolmasın). Live yalnızca birebir aynı anahtarlı sonucu (`MT_TlExact`) günceller. Kaynağı gizle yalnızca
+  tüm obje kaplanınca. **Release Selected** (`tlRelease` → `MT_TlRelease`): `MT_TileSrc` / `MT_TileFaces` silinir, sonuç
+  normal objedir (bir daha güncellenmez / silinmez).
+- **Ayarlar sonuçta saklı:** her üretimde `MT_TileSet` = C# `TileSettings()` ("ad:değer|...", `TileDefaults` adları).
+  **Load from Selected** (`tlLoad` → `MT_TlLoad`): `ApplyTileSettings` ile panele yükler (suppressNotify, Live
+  tetiklenmez; Release edilmiş sonuçtan da okunur → ayarı başka yüzeye kopyalamak için). Eski sürüm sonuçlarında yok.
+- **UV modu** (`tlUV`, o[25]): 1 **Fit per tile** (varsayılan): taşın derz düşülmüş boy/en aralığı UV 0..1 (`uvInfo[7]` =
+  #(eksen min/max, dik min/max)); kesik parça dokunun kendi kısmını gösterir, rastgele kaydırma uygulanmaz, çevirme 1-u.
+  Tek tahtalık dokular + MultiTexture için (Floor Generator gibi). 2 **Real size**: eski davranış (doku tekrarı = taş boyu,
+  rastgele kaydırma). Doku dikey çizilmişse MultiTexture'da Rotation 90.
+- **Kesik taş tek element:** bölge üçgenlerine göre kırpılan parçalar ayrı üretilir; `MT_TlWeldRange` çakışan köşeleri
+  birleştirir ve parçalar arasındaki iç duvar dörtgenlerini (`MT_TlQuadKey`, ardışık hid 4/1 üçgen çifti) siler. Yoksa
+  CoronaMultiMap (element başına) aynı tahtanın parçalarına farklı doku veriyordu; dörtgen silinmezse Poly'ye çevirme
+  geometriyi parçalıyordu (2024 testi: 42 taş = 42 element, mesh ve poly).
 - **Ayarlar** (C# adları): tlPat, tlLen, tlWid, tlScale, tlBrick (row offset min), tlBrickMax, tlMinLen, tlMinW, tlGrout,
   tlBevel, tlHeight, tlHVar, tlRotJit, tlTilt, tlRot, tlOffU, tlOffV, tlFlip, tlIDs, tlSeed, tlRandUV, tlUVFlip, tlPoly,
-  tlHide, tlLive. Varsayılanlar tek kaynakta: C# `TileDefaults` (+ Reset to Defaults). MAXScript'e `MT_Action "tlGen"`
-  içinde 24 elemanlı dizi olarak geçer (sıra `MT_TileGenerate` yorumunda).
+  tlHide, tlUV, tlLive. Varsayılanlar tek kaynakta: C# `TileDefaults` (+ Reset to Defaults). MAXScript'e `MT_Action "tlGen"`
+  içinde 25 elemanlı dizi olarak geçer (sıra `MT_TileGenerate` yorumunda).
+
+### 8.7 MultiTexture (7. sayfa, `MT_Mtx*`, `MT_MtxGenerate a`) — Corona gerekir
+- **Amaç:** Max'te kanal başına birden çok haritayı rastgele dağıtan hazır araç yok → her kanal için `CoronaMultiMap`.
+  **Senkron:** Corona öğeyi yalnızca (seed, element/ID/obje, öğe sayısı) ile seçer, harita içeriğine bakmaz (2024 + Corona
+  render ile doğrulandı: iki ayrı MultiMap 36/36 elementte aynı sırayı seçti). Bu yüzden tüm kanalların MultiMap'leri aynı
+  öğe sayısı n (= en çok görselli kanal), aynı seed ve modla kurulur; az görselli kanal sırayla tekrarlanır (1,2,1...).
+  Tek görselli kanal düz `CoronaBitmap`. Eşleşme sıraya göre: liste doğal sıralanır (`NatCmp`, Wood_2 < Wood_10),
+  şeritte her görselin numarası görünür.
+- **Materyal:** `CoronaLegacyMtl`: `texmapDiffuse/mapAmountDiffuse`, `levelReflect`, `fresnelIor`, `texmapReflect/mapamountReflect`,
+  `reflectGlossiness`, `texmapReflectGlossiness/mapamountReflectGlossiness`, `texmapBump/mapamountBump` (Strength, varsayılan 1.0).
+  Normal → `CoronaNormal` (`normalMap`, `flipgreen`), B&W bump → görsel doğrudan. Veri haritaları (refl/gloss/bump):
+  `CoronaBitmap.colorSpaceStr = ColorPipelineMgr.DataColorSpace` ("raw") + `gamma = 1.0`; diffuse otomatik (sRGB).
+  **Gamma modunda (2024 varsayılanı) `colorSpaceStr` yok sayılır, doğrusal okumayı `gamma = 1.0` sağlar** (ölçüldü: gri 128
+  varsayılan/raw → aynı, gamma 1 → belirgin parlak); OCIO modunda raw geçerli → ikisi birlikte ayarlanır.
+  Roughness → `output.invert`. UV tiling → `uvwScale`. Rotation (`mtxRot` 0/90/180/270) → `wAngle` (derece, UV'de saat
+  yönünde). **Corona döndürülmüş normal map'in yönlerini düzeltmez**; `CoronaNormal` önce flip sonra swap uygular:
+  90 = swap + flip red, 180 = flip red + green, 270 = swap + flip green, DirectX ise green bir kez daha (XOR). 2024 + Corona
+  render ile 10 durumda doğrulandı (iki ışık yönünde ortalama parlaklık imzası).
+  Test görselleri .NET ile üretilmeli: Max'in `save` komutu gamma modunda değerleri değiştiriyor. Rastgeleleme: `randomizeMeshElement` / `randomizeMaterialId` /
+  `randomizeInstance` (Tiles sonucu: her taş bir element; ya da Tiles'ın rastgele Material ID'leri).
+- **Bağ yok:** her Generate YENİ materyal üretip seçime atar; işaret / canlı güncelleme yok (kullanıcı kararı: sonrası
+  Material Editor'de damlalıkla). Ad boşsa ilk dosya adından (`MT_MtxNameFrom`: kanal sözcükleri, sayılar, 2k/4k atılır).
+- **Diffuse'tan gloss / bump** (`mtxGGen`, `mtxBGen`, varsayılan açık): o kanala görsel yüklenmemişse diffuse haritası →
+  tek Max `ColorCorrection` (`map`, saturation -100 = siyah beyaz, contrast 15; CoronaColorCorrect DEĞİL: contrast'ı
+  farklı çalışıyor, kullanıcı Max'inkini istedi) → gloss ve bump yuvalarına AYNI örnek bağlanır
+  (bump B&W olarak). Gloss varsayılanları: değer 0.65, map amount %45.
+- **UI:** `ThumbStrip` (iç sınıf, Panel): sürükle-bırak (dosya/klasör), boş yere tıklama → OpenFileDialog, × / sağ tık siler,
+  10'dan fazlası "+N". Küçük resimler tek arka plan iş parçacığında (`ThumbWorker`, 92px, `thumbCache`); TGA için kendi
+  okuyucu (`ReadTgaThumb`, örnekleyerek), EXR/HDR/PSD/DDS yer tutucu (uzantı adı). "Texture Set" alanı (`ch = -1`)
+  `ClassifyMap` ile dağıtır: normal/nrm → Bump (Normal; dx → Flip green), rough → Gloss (invert), gloss, refl/spec,
+  bump/height (normal yoksa, B&W), diffuse/albedo/basecolor/col; AO/opacity/metal/mask... kullanılmaz; tanınmayan → diffuse
+  (başka diffuse yoksa). Dosya alan kanalların eski listesi değiştirilir. Ayarlar: mtxName, mtxMode, mtxRot, mtxSeed, mtxTile,
+  mtxView, mtxDAmt, mtxRLvl, mtxIor, mtxRAmt, mtxGloss, mtxGAmt, mtxGInv, mtxGGen, mtxBType, mtxBStr, mtxBFlip, mtxBGen (`MtxDefaultVals`;
+  Reset Settings görselleri silmez).
+
+### 8.8 Macros (8. sayfa, `MT_Mc*`)
+- **Kayıt = 3ds Max'in Macro Recorder'ı.** `macroRecorder` bir WindowStream (yazılabilir, okunamaz). Record: bölmeye
+  benzersiz işaret satırı (`-- MT_MACRO_<zaman>_<rastgele>`) yazılır, kaydedici `actionMan.executeAction 0 "40471"` (aç/kapa)
+  ile açılır. Bölme bulunamazsa Listener açılır (`40472`). Stop: tekrar 40471, bölme metni okunur.
+- **Okuma (tamamı C#'ta: `SciHas` / `SciAfter`):** bölme `MXS_Scintilla` sınıflı pencere. `OwnScintillas`: EnumWindows ile
+  YALNIZCA bu sürecin (PID) üst pencereleri → EnumChildWindows + GetClassName (mesajsız). Metin `SendMessageTimeoutW`
+  WM_GETTEXTLENGTH / WM_GETTEXT (Unicode, 1.5 sn zaman aşımı). **Yaşanan iki çökme:** (1) MAXScript
+  `windows.getChildrenHWND 0` masaüstündeki tüm pencerelerin metnini soruyordu → render alan başka bir Max cevap veremeyince
+  Max kilitlenip kapandı; (2) Scintilla metni UTF-16 veriyor, SCI_GETTEXT ile bayt sayıp yarım tampon ayırmak belleği taşırıp
+  Max'i çökertti. `UIAccessor.GetWindowText` ise uzun metni kesiyor. Bu kurallara uy.
+- **Kaydedicinin açık/kapalı durumu okunamıyor** (`isChecked` "?" döndü). Hiçbir satır yakalanmazsa kullanıcı uyarılır
+  (zaten açıktıysa Record kapatmış, Stop açmış olur).
+- **Temizleme** (`MT_McClean`): işaret / 40471 / 40472 / `MT_UIAction "mc*"` satırları ve boşlar atılır. `$Ad` ve `$'Ad'`
+  referansları (`MT_McRewriteLine`, tam ad eşleşmesi: `$Object0033` ≠ `$Object003`): kayıt başında seçili obje →
+  `MT_McTarget` (birden çoksa `(MT_McSel i)`), kayıtta oluşan objeler (handle > başlangıçtaki en büyük handle, handle
+  sırası) → `(MT_McNew k)`. Yalnız `$` (o anki seçim) dokunulmaz.
+- **Oynatma** (`MT_McRun code each lbl`): "Run on each selected object" açıksa seçili her obje için: seç, `MT_McTarget`,
+  `MT_McH0` = o anki en büyük handle (MT_McNew buna göre), kod modPanel/SubObject/EditablePoly içeriyorsa `max modify mode`,
+  `execute code`, sonra `subobjectLevel = 0`. Tek `undo "MaxTools Macro"`. Hata olursa durur ve kaçıncı objede olduğunu yazar.
+- **MaxTools butonları da kayda girer:** kayıt sürerken `MT_UIAction` (Live ve mc* hariç) `MT_UIAction "<id>"` satırını
+  bölmeye yazar; oynatırken panel değerleri o anki halinden okunur (panel açık olmalı).
+- **Kütüphane:** `<plugcfg>\MaxTools_Macros\<ad>.ms` (UTF-8 BOM). Liste C# `MacroSetList`, seçili `MacroSelected`, kod
+  `MacroSetCode` / `GetText "mcCode"`. **Make Button**: `macroScript MTM_<ad> category:"MaxTools Macros"` (execute → Max
+  usermacros'a .mcr yazar); gövde dosyayı oynatır (`MT_McPlayFile f true`), MaxTools yüklü değilse önce panel açılır.
+- **Test:** arayüzsüz Max'te 40471/40472/50001 gibi UI action'ları süreci çökertiyor → batch testinde bunlar etkisiz
+  yapılır; Record/Stop gerçek Max'te denenir. Testler kullanıcının gerçek plugcfg / usermacros klasörüne yazar: sonra temizle.
 
 ## 9. Sahne veri sözleşmeleri
 
@@ -216,6 +306,8 @@ CLAUDE.md'de (Unwrap kenar numaraları, `MT_UV_PolyToUnwrapEdges`, `MT_UV_PrimeS
 | `MTCable_R<r>` | File Properties > Custom | Rota ayarları |
 | `MT_CableRoute` | user prop (kablo) | Ait olduğu rota |
 | `MT_TileSrc` | user prop (taş objesi) | Kaynak node handle |
+| `MT_TileFaces` | user prop (taş objesi) | Kaplanan yüzler (snapshot mesh, "#{..}"; boş = tüm obje) |
+| `MT_TileSet` | user prop (taş objesi) | Üretildiği panel ayarları ("tlPat:3\|tlLen:120.0cm\|...") |
 | `MT_LODSrc` | user prop (LOD kopyası) | Kaynak node handle |
 | `MT_ColSrc` | user prop (collision) | Kaynak node handle |
 | `#MTCablePts` | change handler id | Kablo noktası taşıma izleme |
@@ -231,7 +323,8 @@ CLAUDE.md'de (Unwrap kenar numaraları, `MT_UV_PolyToUnwrapEdges`, `MT_UV_PrimeS
   Desen: test betiği `MaxTools.ms`'den ilgili bloğu (fn ... arası) okuyup stub'larla (`MaxTools_Status` dosyaya yazar,
   `MT_UIAlive = false`) birleştirir, sonucu dosyaya yazar. Viewport/arayüz gerektiren şeyler (pickPoint, change
   handler tetiklenmesi, gizmo, matcap) burada test edilemez → kullanıcı Max'te dener.
-- Render ile görsel kontrol: batch'te `render camera:... outputfile:... vfb:false` (scanline).
+- Render ile görsel kontrol: batch'te `render camera:... outputfile:... vfb:false` (scanline). **Corona render yalnızca
+  Max 2024 batch'inde açılır** (`...\3ds Max 2024\3dsmaxbatch.exe`); 2026'da "Unable to open renderer".
 - .NET 8 derleme kontrolü: batch'te `CSharpCompilationHelper.Compile`.
 
 ## 11. Yayın süreci
@@ -253,5 +346,6 @@ CLAUDE.md'de (Unwrap kenar numaraları, `MT_UV_PolyToUnwrapEdges`, `MT_UV_PrimeS
 
 Model Doktoru (n-gon, ters normal, isolated vertex, ölçek, eksik UV + tek tıkla düzeltme), hızlı ayna, scatter,
 toplu FBX export, polycount paneli, kamera yöneticisi / clay render, özel koyu kaydırma çubuğu, Reset UVs, Tiles:
-kavisli yüzey (yüzey UV'si ile), derz boy/en ayrı, preset kaydet/yükle; MultiTexture (Tiles'ın Material ID / UV
-kaydırma çıktısını kullanacak; kullanıcı "sonra yapacağız" dedi); kablolar başka kabloların üstüne yatsın.
+kavisli yüzey (yüzey UV'si ile), derz boy/en ayrı, preset kaydet/yükle; kablolar başka kabloların üstüne yatsın; MultiTexture:
+seçili materyalden ayarları / görselleri panele geri yükleme, diffuse renk varyasyonu (MultiMap hueRandom / gammaRandom),
+opacity / displacement kanalları.

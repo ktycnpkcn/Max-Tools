@@ -163,7 +163,7 @@ public class MTForm : Form
     // ----- Durum -----
     Panel content, progTrack, progFill, statusDot, indicator;
     Label title, subtitle, statusText;
-    const int PageCount = 6;
+    const int PageCount = 8;
     Panel[] pages = new Panel[PageCount];
     Panel[] navs = new Panel[PageCount];
     Label[] navIco = new Label[PageCount], navTxt = new Label[PageCount];
@@ -205,9 +205,11 @@ public class MTForm : Form
         new string[] { "Naming", "Engine-ready object names" },
         new string[] { "LOD & Collision", "Game-ready optimization tools" },
         new string[] { "Cables", "Route-based cable and tape generator" },
-        new string[] { "Tiles", "Parquet and tiles on any flat surface" }
+        new string[] { "Tiles", "Parquet and tiles on any flat surface" },
+        new string[] { "MultiTexture", "Corona materials with several maps per channel" },
+        new string[] { "Macros", "Record your steps once, replay them on any selection" }
     };
-    static readonly int[] PageIcons = new int[] { 0xE70F, 0xE8A9, 0xE8AC, 0xE7FC, 0xE71B, 0xE80A };
+    static readonly int[] PageIcons = new int[] { 0xE70F, 0xE8A9, 0xE8AC, 0xE7FC, 0xE71B, 0xE80A, 0xE790, 0xE7C8 };
 
     static List<Control>[] MakeCardLists()
     {
@@ -345,6 +347,8 @@ public class MTForm : Form
         BuildGamePage();
         BuildCablePage();
         BuildTilesPage();
+        BuildMtxPage();
+        BuildMacroPage();
         BuildNavSubs();
 
         // Durum çubuğu
@@ -989,18 +993,28 @@ public class MTForm : Form
         TileRow(c, 134, "Offset V", "tlOffV", "0", "Shift the pattern up / forward.");
         Toggle(c, 16, 170, 273, "tlFlip", "Flip side (tiles on the other side)", false);
 
-        c = Card(pg, 2, "Generate", "Select planes, walls, floors or closed splines", 382);
+        c = Card(pg, 2, "Generate", "Select objects, or polygons in Polygon mode", 458);
         TileNum(c, 62, "Material IDs", "tlIDs", 4, 1, 50, "Random material ID per tile (1 to this number).");
         TileNum(c, 98, "Seed", "tlSeed", 1, 1, 9999, "Change for a different random layout.");
-        Toggle(c, 16, 134, 273, "tlRandUV", "Random UV offset per tile", true);
-        Toggle(c, 16, 162, 273, "tlUVFlip", "Random UV flip per tile", true);
-        Toggle(c, 16, 190, 273, "tlPoly", "Convert to Editable Poly", true);
-        Toggle(c, 16, 218, 273, "tlHide", "Hide source surface", false);
-        LiveToggle(c, 246, "tlLive", "Updates the selected tiles (or surface) as you change settings.");
-        Label rd = Btn(c, "Reset to Defaults", 16, 284, 273, 32, null, false);
+        Label ul = Muted(c, "UV", 16, 134, 100, 30);
+        tips.SetToolTip(ul, "Fit per tile: every board / tile gets the whole texture (UV 0..1), for one-board textures\n" +
+            "and MultiTexture. Real size: one texture repeat = tile length (continuous textures).");
+        Segment(c, 116, 134, 173, "tlUV", new string[] { "Fit per tile", "Real size" }, 1);
+        Toggle(c, 16, 172, 273, "tlRandUV", "Random UV offset (Real size)", true);
+        Toggle(c, 16, 200, 273, "tlUVFlip", "Random UV flip per tile", true);
+        Toggle(c, 16, 228, 273, "tlPoly", "Convert to Editable Poly", true);
+        Toggle(c, 16, 256, 273, "tlHide", "Hide source surface", false);
+        LiveToggle(c, 284, "tlLive", "Updates the selected tiles (or surface) as you change settings.");
+        Label ld = Btn(c, "Load from Selected", 16, 322, 132, 32, "tlLoad", false);
+        tips.SetToolTip(ld, "Puts the settings of the selected tiles back into the panel (nothing is rebuilt).\n" +
+            "Change them afterwards to update only those tiles.");
+        Label rd = Btn(c, "Reset to Defaults", 157, 322, 132, 32, null, false);
         rd.Click += delegate { TilesDefaults(); SetStatus("Tiles  ·  Settings reset to defaults.", 1); };
         tips.SetToolTip(rd, "All Tiles settings go back to their default values.");
-        Btn(c, "Generate Tiles", 16, 326, 273, 40, "tlGen", true);
+        Label rl = Btn(c, "Release Selected", 16, 360, 273, 32, "tlRelease", false);
+        tips.SetToolTip(rl, "Unlinks the selected tiles from MaxTools: they become normal objects and are never\n" +
+            "updated or replaced again. Tip: select polygons (Polygon mode) to tile only those walls.");
+        Btn(c, "Generate Tiles", 16, 402, 273, 40, "tlGen", true);
         TilesDefaults();
     }
 
@@ -1024,13 +1038,168 @@ public class MTForm : Form
         new string[] { "tlGrout", "0.3cm" }, new string[] { "tlBevel", "0.1cm" }, new string[] { "tlHeight", "1.0cm" },
         new string[] { "tlHVar", "0" }, new string[] { "tlRotJit", "0" }, new string[] { "tlTilt", "0" },
         new string[] { "tlRot", "0" }, new string[] { "tlOffU", "0.0cm" }, new string[] { "tlOffV", "0.0cm" },
-        new string[] { "tlFlip", "0" }, new string[] { "tlIDs", "4" }, new string[] { "tlSeed", "1" },
+        new string[] { "tlFlip", "0" }, new string[] { "tlIDs", "4" }, new string[] { "tlSeed", "1" }, new string[] { "tlUV", "1" },
         new string[] { "tlRandUV", "1" }, new string[] { "tlUVFlip", "1" }, new string[] { "tlPoly", "1" }, new string[] { "tlHide", "0" }
     };
 
     void TilesDefaults()
     {
+        foreach (string[] d in TileDefaults) SetPanelValue(d[0], d[1]);
+    }
+
+    // Metin kutusu / segment / anahtar değerini değiştirir (ValueChanged çağrılmaz: Live tetiklenmez)
+    bool SetPanelValue(string name, string val)
+    {
+        TextBox tb;
+        int v;
+        if (texts.TryGetValue(name, out tb)) { tb.Text = val; return true; }
+        if (segLabels.ContainsKey(name) && int.TryParse(val, out v)) { SegSelect(name, v); return true; }
+        if (toggles.ContainsKey(name)) { SetToggle(name, val == "1"); return true; }
+        return false;
+    }
+
+    // Tiles ayarları "ad:değer|ad:değer" (MAXScript her sonuca MT_TileSet user prop olarak yazar)
+    public string TileSettings()
+    {
+        List<string> parts = new List<string>();
         foreach (string[] d in TileDefaults)
+            parts.Add(d[0] + ":" + ValueOf(d[0]).Replace("|", "").Replace(":", ""));
+        return string.Join("|", parts.ToArray());
+    }
+
+    // Kaydedilmiş ayarları panele yükler; yüklenen değer sayısını döndürür
+    public int ApplyTileSettings(string s)
+    {
+        int n = 0;
+        if (string.IsNullOrEmpty(s)) return 0;
+        suppressNotify = true;
+        foreach (string p in s.Split('|'))
+        {
+            int i = p.IndexOf(':');
+            if (i <= 0) continue;
+            string name = p.Substring(0, i), val = p.Substring(i + 1);
+            if (!name.StartsWith("tl") || name == "tlLive") continue;
+            if (SetPanelValue(name, val)) n++;
+        }
+        suppressNotify = false;
+        liveTimer.Stop();
+        return n;
+    }
+
+    // ================= MultiTexture (Corona materyal) sayfası =================
+    // Kanal başına birden çok görsel: 0 Diffuse, 1 Reflection, 2 Glossiness, 3 Bump. Görseller sürükle-bırak ya da
+    // tıklayıp seçilerek eklenir; "Texture Set" alanına bırakılan dosyalar adlarına göre kanallara dağıtılır.
+    // MAXScript dosya listesini MtxFiles(kanal) ile ("a|b|c") okur.
+    const int MtxPage = 7;
+    static readonly string[] MtxChNames = { "Diffuse", "Reflection", "Glossiness", "Bump" };
+    static readonly string[] ImgExts = { ".jpg", ".jpeg", ".png", ".tga", ".tif", ".tiff", ".bmp", ".exr", ".hdr", ".psd", ".dds", ".gif" };
+    readonly List<string>[] mtxFiles = new List<string>[] { new List<string>(), new List<string>(), new List<string>(), new List<string>() };
+    readonly ThumbStrip[] mtxStrips = new ThumbStrip[4];
+    readonly Label[] mtxCounts = new Label[4];
+
+    public string MtxFiles(int ch)
+    {
+        if (ch < 0 || ch > 3) return string.Empty;
+        return string.Join("|", mtxFiles[ch].ToArray());
+    }
+
+    void BuildMtxPage()
+    {
+        Panel pg = NewPage(MtxPage);
+
+        Section(pg, "Texture Set & Material");
+        Panel c = Card(pg, 1, "Texture Set", "Drop a whole set: files are sorted by name", 214);
+        ThumbStrip auto = new ThumbStrip(this, -1);
+        auto.SetBounds(16, 62, 273, 96);
+        c.Controls.Add(auto);
+        tips.SetToolTip(auto, "Drop image files or a folder. Names decide the channel:\n" +
+            "diffuse / albedo / basecolor, reflection / specular, gloss / roughness (inverted),\nnormal (or bump / height).");
+        Label ca = Btn(c, "Clear All Maps", 16, 166, 273, 32, null, false);
+        ca.Click += delegate
+        {
+            for (int i = 0; i < 4; i++) mtxFiles[i].Clear();
+            MtxChanged(-1);
+            SetStatus("MultiTexture  ·  All maps cleared.", 1);
+        };
+
+        c = Card(pg, 2, "Material", "New CoronaLegacyMtl for the selection", 396);
+        Label nl = Muted(c, "Name", 16, 62, 130, 28);
+        tips.SetToolTip(nl, "Material name. Empty: taken from the texture file names.");
+        Txt(c, 157, 62, 132, "mtxName");
+        Muted(c, "Randomize per", 16, 98, 273, 20);
+        Segment(c, 16, 120, 273, "mtxMode", new string[] { "Element", "Material ID", "Object" }, 1);
+        TileNum(c, 158, "Seed", "mtxSeed", 1, 0, 9999, "Change for a different random layout of the variations.");
+        TileRow(c, 194, "UV tiling", "mtxTile", "1.0", "Texture repeat on all maps (1 = once per UV tile).");
+        Label rl = Muted(c, "Rotation", 16, 230, 100, 30);
+        tips.SetToolTip(rl, "Turns all maps (clockwise). Normal maps are corrected so lighting stays right.");
+        Segment(c, 116, 230, 173, "mtxRot", new string[] { "0°", "90°", "180°", "270°" }, 1);
+        Toggle(c, 16, 268, 273, "mtxView", "Show maps in viewport", true);
+        Label rd = Btn(c, "Reset Settings", 16, 302, 273, 30, null, false);
+        rd.Click += delegate { MtxDefaults(); SetStatus("MultiTexture  ·  Settings reset to defaults (maps kept).", 1); };
+        Label gb = Btn(c, "Generate Material", 16, 340, 273, 40, "mtxGen", true);
+        tips.SetToolTip(gb, "Creates a new material and assigns it to the selected objects.\n" +
+            "After that it is a normal material: fine-tune it in the Material Editor.");
+
+        Section(pg, "Channels");
+        c = MtxCard(pg, 1, 0, "Base color (sRGB)", 228);
+        TileNum(c, 184, "Map amount %", "mtxDAmt", 100, 0, 100, "How much the diffuse map is used (rest: base color).");
+
+        c = MtxCard(pg, 2, 1, "Reflection level map (linear)", 300);
+        TileRow(c, 184, "Level", "mtxRLvl", "1.0", "How much the surface reflects (0..1).");
+        TileRow(c, 220, "Fresnel IOR", "mtxIor", "1.52", "Reflection falloff. 1.52 = typical dielectric (wood, plastic, tile).");
+        TileNum(c, 256, "Map amount %", "mtxRAmt", 100, 0, 100, "How much the reflection map is used (rest: Level).");
+
+        c = MtxCard(pg, 1, 2, "Glossiness or roughness map (linear)", 328);
+        TileRow(c, 184, "Glossiness", "mtxGloss", "0.65", "Sharpness of reflections (0..1).");
+        TileNum(c, 220, "Map amount %", "mtxGAmt", 45, 0, 100, "How much the glossiness map is used (rest: Glossiness value).");
+        Toggle(c, 16, 256, 273, "mtxGInv", "Roughness map (invert)", false);
+        Toggle(c, 16, 284, 273, "mtxGGen", "From diffuse if no map", true);
+        MtxGenTip(c, 284, "No glossiness map loaded: a black & white Color Correction of the diffuse is used\n" +
+            "(saturation -100, contrast 15). Adjust it in the Material Editor.");
+
+        c = MtxCard(pg, 2, 3, "Normal map or black & white bump", 328);
+        Segment(c, 16, 184, 273, "mtxBType", new string[] { "Normal map", "Bump (B&W)" }, 1);
+        TileRow(c, 222, "Strength", "mtxBStr", "1.0", "Bump / normal strength (1.0 = as authored).");
+        Toggle(c, 16, 258, 273, "mtxBFlip", "Flip green (DirectX normal map)", false);
+        Toggle(c, 16, 286, 273, "mtxBGen", "From diffuse if no map", true);
+        MtxGenTip(c, 286, "No bump map loaded: the same black & white Color Correction of the diffuse is used as bump.");
+        MtxDefaults();
+    }
+
+    // "From diffuse" anahtarının etiketine açıklama
+    void MtxGenTip(Panel c, int y, string tip)
+    {
+        foreach (Control ch in c.Controls)
+            if (ch is Label && ch.Top == y && ((Label)ch).Text == "From diffuse if no map") tips.SetToolTip(ch, tip);
+    }
+
+    // Kanal kartı: başlıkta sayı + Clear, altında küçük resim şeridi (içerik y=184'ten devam eder)
+    Panel MtxCard(Panel pg, int col, int ch, string sub, int h)
+    {
+        Panel c = Card(pg, col, MtxChNames[ch], sub, h);
+        mtxCounts[ch] = Lbl(c, "", 150, 12, 90, 24, 8.5f, false, cMuted, ContentAlignment.MiddleRight, null);
+        Label clr = Lbl(c, "Clear", 244, 12, 45, 24, 8.5f, true, cAccent, ContentAlignment.MiddleRight, null);
+        clr.Cursor = Cursors.Hand;
+        clr.Click += delegate { if (mtxFiles[ch].Count == 0) return; mtxFiles[ch].Clear(); MtxChanged(ch); };
+        ThumbStrip st = new ThumbStrip(this, ch);
+        st.SetBounds(16, 62, 273, 113);
+        c.Controls.Add(st);
+        tips.SetToolTip(st, "Drop images here or click to browse. Several images = random variations.\nRight-click or × removes an image.");
+        mtxStrips[ch] = st;
+        return c;
+    }
+
+    static readonly string[][] MtxDefaultVals = new string[][]
+    {
+        new string[] { "mtxMode", "1" }, new string[] { "mtxRot", "1" }, new string[] { "mtxSeed", "1" }, new string[] { "mtxTile", "1.0" }, new string[] { "mtxView", "1" },
+        new string[] { "mtxDAmt", "100" }, new string[] { "mtxRLvl", "1.0" }, new string[] { "mtxIor", "1.52" }, new string[] { "mtxRAmt", "100" },
+        new string[] { "mtxGloss", "0.65" }, new string[] { "mtxGAmt", "45" }, new string[] { "mtxGInv", "0" }, new string[] { "mtxGGen", "1" },
+        new string[] { "mtxBType", "1" }, new string[] { "mtxBStr", "1.0" }, new string[] { "mtxBFlip", "0" }, new string[] { "mtxBGen", "1" }
+    };
+
+    void MtxDefaults()
+    {
+        foreach (string[] d in MtxDefaultVals)
         {
             TextBox tb;
             int v;
@@ -1038,6 +1207,752 @@ public class MTForm : Form
             else if (segLabels.ContainsKey(d[0]) && int.TryParse(d[1], out v)) SegSelect(d[0], v);
             else if (toggles.ContainsKey(d[0])) SetToggle(d[0], d[1] == "1");
         }
+    }
+
+    // Kanal listesi değişti (ch = -1: hepsi): sayılar, şeritler, küçük resimler
+    void MtxChanged(int ch)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            if (ch >= 0 && i != ch) continue;
+            int n = mtxFiles[i].Count;
+            if (mtxCounts[i] != null) mtxCounts[i].Text = n == 0 ? "" : n == 1 ? "1 map" : n + " variations";
+            foreach (string f in mtxFiles[i]) ThumbRequest(f);
+            if (mtxStrips[i] != null) mtxStrips[i].Invalidate();
+        }
+    }
+
+    static bool IsImage(string f)
+    {
+        return Array.IndexOf(ImgExts, Path.GetExtension(f).ToLowerInvariant()) >= 0;
+    }
+
+    // Bırakılan yollar: resim dosyaları + klasörlerin (üst düzey) içindeki resimler
+    static List<string> ExpandPaths(string[] paths)
+    {
+        List<string> res = new List<string>();
+        foreach (string p in paths)
+        {
+            try
+            {
+                if (Directory.Exists(p))
+                {
+                    foreach (string f in Directory.GetFiles(p)) if (IsImage(f)) res.Add(f);
+                }
+                else if (File.Exists(p) && IsImage(p)) res.Add(p);
+            }
+            catch { }
+        }
+        res.Sort(NatCmp);
+        return res;
+    }
+
+    // Doğal sıralama: "Wood_2" < "Wood_10" (varyasyonlar kanallar arasında aynı sırayla eşleşsin)
+    static int NatCmp(string a, string b)
+    {
+        a = Path.GetFileName(a).ToLowerInvariant();
+        b = Path.GetFileName(b).ToLowerInvariant();
+        int i = 0, j = 0;
+        while (i < a.Length && j < b.Length)
+        {
+            if (char.IsDigit(a[i]) && char.IsDigit(b[j]))
+            {
+                int si = i, sj = j;
+                while (i < a.Length && char.IsDigit(a[i])) i++;
+                while (j < b.Length && char.IsDigit(b[j])) j++;
+                string na = a.Substring(si, i - si).TrimStart('0'), nb = b.Substring(sj, j - sj).TrimStart('0');
+                if (na.Length != nb.Length) return na.Length - nb.Length;
+                int c = string.CompareOrdinal(na, nb);
+                if (c != 0) return c;
+            }
+            else
+            {
+                if (a[i] != b[j]) return a[i] - b[j];
+                i++; j++;
+            }
+        }
+        return (a.Length - i) - (b.Length - j);
+    }
+
+    void MtxAdd(int ch, string[] paths)
+    {
+        List<string> files = ExpandPaths(paths);
+        if (files.Count == 0) { SetStatus("MultiTexture  ·  No supported image files.", 2); return; }
+        if (ch < 0) { MtxAutoSort(files); return; }
+        int added = 0;
+        foreach (string f in files)
+        {
+            bool dup = false;
+            foreach (string e in mtxFiles[ch]) if (string.Equals(e, f, StringComparison.OrdinalIgnoreCase)) dup = true;
+            if (dup) continue;
+            mtxFiles[ch].Add(f);
+            added++;
+        }
+        MtxChanged(ch);
+        SetStatus("MultiTexture  ·  " + MtxChNames[ch] + ": " + added + " map(s) added.", 1);
+    }
+
+    void MtxBrowse(int ch)
+    {
+        using (OpenFileDialog d = new OpenFileDialog())
+        {
+            d.Multiselect = true;
+            d.Title = ch < 0 ? "Select a texture set" : "Select " + MtxChNames[ch] + " maps";
+            d.Filter = "Images|*.jpg;*.jpeg;*.png;*.tga;*.tif;*.tiff;*.bmp;*.exr;*.hdr;*.psd;*.dds;*.gif|All files|*.*";
+            if (d.ShowDialog(this) == DialogResult.OK) MtxAdd(ch, d.FileNames);
+        }
+    }
+
+    void MtxRemove(int ch, int idx)
+    {
+        if (idx < 0 || idx >= mtxFiles[ch].Count) return;
+        mtxFiles[ch].RemoveAt(idx);
+        MtxChanged(ch);
+    }
+
+    // Dosya adı sözcükleri (ayraç ve küçük->büyük harf geçişlerinden bölünür, küçük harf)
+    static List<string> NameTokens(string file)
+    {
+        string n = Path.GetFileNameWithoutExtension(file);
+        List<string> res = new List<string>();
+        System.Text.StringBuilder cur = new System.Text.StringBuilder();
+        for (int i = 0; i < n.Length; i++)
+        {
+            char ch = n[i];
+            bool split = !char.IsLetterOrDigit(ch);
+            bool camel = i > 0 && char.IsUpper(ch) && char.IsLower(n[i - 1]);
+            if ((split || camel) && cur.Length > 0) { res.Add(cur.ToString().ToLowerInvariant()); cur.Length = 0; }
+            if (!split) cur.Append(ch);
+        }
+        if (cur.Length > 0) res.Add(cur.ToString().ToLowerInvariant());
+        return res;
+    }
+
+    static bool AnyToken(List<string> t, params string[] keys)
+    {
+        foreach (string k in keys) if (t.Contains(k)) return true;
+        return false;
+    }
+
+    // 0 diffuse, 1 reflection, 2 gloss, 3 roughness, 4 normal, 5 bump/height, -1 kullanılmayan (AO, opacity...), 6 bilinmeyen
+    static int ClassifyMap(string file)
+    {
+        List<string> t = NameTokens(file);
+        string joined = string.Join("", t.ToArray());
+        if (AnyToken(t, "normal", "nrm", "nor", "nml", "norm", "normals") || joined.Contains("normalgl") || joined.Contains("normaldx")) return 4;
+        if (AnyToken(t, "ao", "occlusion", "opacity", "alpha", "mask", "metal", "metallic", "metalness",
+                "emissive", "emission", "cavity", "preview", "thumb", "sss", "translucency", "id") || joined.Contains("ambientocclusion")) return -1;
+        if (AnyToken(t, "rough", "roughness", "rgh") || joined.Contains("roughness")) return 3;
+        if (AnyToken(t, "gloss", "glossiness", "gls", "glos") || joined.Contains("gloss")) return 2;
+        if (AnyToken(t, "refl", "reflection", "spec", "specular", "spc") || joined.Contains("specular") || joined.Contains("reflection")) return 1;
+        if (AnyToken(t, "bump", "height", "hgt", "disp", "displacement", "displace") || joined.Contains("height") || joined.Contains("bump")) return 5;
+        if (AnyToken(t, "diff", "diffuse", "albedo", "basecolor", "color", "colour", "col", "dif", "alb") ||
+            joined.Contains("diffuse") || joined.Contains("albedo") || joined.Contains("basecolor")) return 0;
+        return 6;
+    }
+
+    // Texture Set: dosyaları adına göre kanallara dağıtır; dosya alan kanalların eski listesi değiştirilir
+    void MtxAutoSort(List<string> files)
+    {
+        List<string>[] cls = new List<string>[7];
+        for (int i = 0; i < 7; i++) cls[i] = new List<string>();
+        int skipped = 0;
+        foreach (string f in files)
+        {
+            int k = ClassifyMap(f);
+            if (k < 0) skipped++; else cls[k].Add(f);
+        }
+        // Tanınmayanlar: başka diffuse yoksa diffuse sayılır
+        if (cls[0].Count == 0) cls[0].AddRange(cls[6]); else skipped += cls[6].Count;
+        List<string> gl = cls[2].Count > 0 ? cls[2] : cls[3];
+        bool rough = cls[2].Count == 0 && cls[3].Count > 0;
+        if (cls[2].Count > 0) skipped += cls[3].Count;
+        List<string> bm = cls[4].Count > 0 ? cls[4] : cls[5];
+        bool normal = cls[4].Count > 0;
+        if (normal) skipped += cls[5].Count;
+        List<string>[] put = new List<string>[] { cls[0], cls[1], gl, bm };
+        int total = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            if (put[i].Count == 0) continue;
+            mtxFiles[i].Clear();
+            mtxFiles[i].AddRange(put[i]);
+            total += put[i].Count;
+        }
+        if (total == 0) { SetStatus("MultiTexture  ·  No usable maps found (" + skipped + " skipped).", 2); return; }
+        suppressNotify = true;
+        if (gl.Count > 0) SetToggle("mtxGInv", rough);
+        if (bm.Count > 0)
+        {
+            SegSelect("mtxBType", normal ? 1 : 2);
+            if (normal)
+            {
+                bool dx = false;
+                foreach (string f in bm)
+                {
+                    List<string> t = NameTokens(f);
+                    if (AnyToken(t, "dx", "directx") || string.Join("", t.ToArray()).Contains("normaldx")) dx = true;
+                }
+                SetToggle("mtxBFlip", dx);
+            }
+        }
+        suppressNotify = false;
+        MtxChanged(-1);
+        string msg = "Texture set  ·  Diffuse " + put[0].Count + ", Reflection " + put[1].Count + ", Glossiness " + gl.Count +
+            (rough ? " (roughness, inverted)" : "") + ", " + (normal ? "Normal " : "Bump ") + bm.Count;
+        if (skipped > 0) msg += "  ·  " + skipped + " file(s) not used";
+        SetStatus(msg + ".", 1);
+    }
+
+    // ----- Küçük resimler: tek arka plan iş parçacığı sırayla yükler (8K dokular arayüzü dondurmasın) -----
+    readonly Dictionary<string, Image> thumbCache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+    readonly List<string> thumbQueue = new List<string>();
+    readonly object thumbLock = new object();
+    bool thumbBusy;
+    const int ThumbPx = 92;
+
+    void ThumbRequest(string f)
+    {
+        if (thumbCache.ContainsKey(f)) return;
+        lock (thumbLock)
+        {
+            foreach (string q in thumbQueue) if (string.Equals(q, f, StringComparison.OrdinalIgnoreCase)) return;
+            thumbQueue.Add(f);
+            if (thumbBusy) return;
+            thumbBusy = true;
+        }
+        System.Threading.Thread th = new System.Threading.Thread(ThumbWorker);
+        th.IsBackground = true;
+        th.Start();
+    }
+
+    void ThumbWorker()
+    {
+        while (true)
+        {
+            string f;
+            lock (thumbLock)
+            {
+                if (thumbQueue.Count == 0) { thumbBusy = false; return; }
+                f = thumbQueue[0];
+                thumbQueue.RemoveAt(0);
+            }
+            Image img = null;
+            try { img = LoadThumb(f, ThumbPx); } catch { img = null; }
+            string key = f;
+            Image res = img;
+            RunOnUI(delegate
+            {
+                thumbCache[key] = res;   // null: önizlenemeyen biçim (yer tutucu çizilir)
+                foreach (ThumbStrip s in mtxStrips) if (s != null) s.Invalidate();
+            });
+        }
+    }
+
+    static Image LoadThumb(string f, int px)
+    {
+        string ext = Path.GetExtension(f).ToLowerInvariant();
+        if (ext == ".tga") return ReadTgaThumb(f, px);
+        if (ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".bmp" && ext != ".gif" && ext != ".tif" && ext != ".tiff") return null;
+        using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (Image src = Image.FromStream(fs, false, false))
+            return CoverThumb(src, px);
+    }
+
+    // Kare küçük resim: ortadan kırpılarak doldurulur
+    static Bitmap CoverThumb(Image src, int px)
+    {
+        Bitmap t = new Bitmap(px, px);
+        using (Graphics g = Graphics.FromImage(t))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            int s = Math.Min(src.Width, src.Height);
+            Rectangle sr = new Rectangle((src.Width - s) / 2, (src.Height - s) / 2, s, s);
+            g.DrawImage(src, new Rectangle(0, 0, px, px), sr, GraphicsUnit.Pixel);
+        }
+        return t;
+    }
+
+    // Basit TGA okuyucu (GDI desteklemiyor): 8/24/32 bit, sıkıştırmasız ya da RLE; yalnızca örneklenen pikseller saklanır
+    static Image ReadTgaThumb(string f, int px)
+    {
+        using (FileStream raw = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (BufferedStream fs = new BufferedStream(raw, 1 << 16))
+        {
+            byte[] h = new byte[18];
+            if (fs.Read(h, 0, 18) != 18) return null;
+            int idLen = h[0], cmType = h[1], type = h[2];
+            int cmLen = h[5] | (h[6] << 8), cmBits = h[7];
+            int w = h[12] | (h[13] << 8), hh = h[14] | (h[15] << 8), bpp = h[16];
+            bool top = (h[17] & 0x20) != 0;
+            bool rle = type == 10 || type == 11;
+            bool gray = type == 3 || type == 11;
+            if (cmType != 0 || w <= 0 || hh <= 0 || !(type == 2 || type == 3 || type == 10 || type == 11)) return null;
+            int bytes = bpp / 8;
+            if (!(bytes == 1 || bytes == 3 || bytes == 4)) return null;
+            int skip = idLen + cmLen * ((cmBits + 7) / 8);
+            for (int i = 0; i < skip; i++) if (fs.ReadByte() < 0) return null;
+            int step = Math.Max(1, Math.Max(w, hh) / 256);
+            int sw = (w + step - 1) / step, sh = (hh + step - 1) / step;
+            Bitmap small = new Bitmap(sw, sh);
+            byte[] pix = new byte[4];
+            long total = (long)w * hh, p = 0;
+            int run = 0;
+            bool rawPacket = false;
+            while (p < total)
+            {
+                if (rle && run == 0)
+                {
+                    int hd = fs.ReadByte();
+                    if (hd < 0) break;
+                    run = (hd & 0x7F) + 1;
+                    rawPacket = (hd & 0x80) == 0;
+                    if (!rawPacket && fs.Read(pix, 0, bytes) != bytes) break;
+                }
+                if ((!rle || rawPacket) && fs.Read(pix, 0, bytes) != bytes) break;
+                int x = (int)(p % w), y = (int)(p / w);
+                if (x % step == 0 && y % step == 0)
+                {
+                    int yy = top ? y / step : (sh - 1 - y / step);
+                    Color c = gray ? Color.FromArgb(pix[0], pix[0], pix[0]) : Color.FromArgb(pix[2], pix[1], pix[0]);
+                    if (x / step < sw && yy >= 0 && yy < sh) small.SetPixel(x / step, yy, c);
+                }
+                p++;
+                if (rle) run--;
+            }
+            Bitmap t = CoverThumb(small, px);
+            small.Dispose();
+            return t;
+        }
+    }
+
+    // Küçük resim şeridi (ch = -1: Texture Set bırakma alanı). Sürükle-bırak, tıklayınca dosya seçme, × / sağ tık siler.
+    class ThumbStrip : Panel
+    {
+        readonly MTForm f;
+        readonly int ch;
+        int hover = -1;
+        bool dragOver;
+        const int Cell = 46, Gap = 5, Pad = 8;
+
+        public ThumbStrip(MTForm owner, int channel)
+        {
+            f = owner;
+            ch = channel;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = cCard;
+            AllowDrop = true;
+            Cursor = Cursors.Hand;
+        }
+
+        List<string> Items { get { return ch < 0 ? new List<string>() : f.mtxFiles[ch]; } }
+        int Cols { get { return Math.Max(1, (Width - 2 * Pad + Gap) / (Cell + Gap)); } }
+        int Cap { get { return Cols * Math.Max(1, (Height - 2 * Pad + Gap) / (Cell + Gap)); } }
+
+        Rectangle CellRect(int i)
+        {
+            int cols = Cols;
+            return new Rectangle(Pad + (i % cols) * (Cell + Gap), Pad + (i / cols) * (Cell + Gap), Cell, Cell);
+        }
+
+        static Rectangle XRect(Rectangle r) { return new Rectangle(r.Right - 17, r.Top + 2, 15, 15); }
+
+        int HitCell(Point p)
+        {
+            int n = Math.Min(Items.Count, Cap);
+            for (int i = 0; i < n; i++) if (CellRect(i).Contains(p)) return i;
+            return -1;
+        }
+
+        static GraphicsPath RoundRect(Rectangle r, int rad)
+        {
+            GraphicsPath gp = new GraphicsPath();
+            int d = rad * 2;
+            gp.AddArc(r.X, r.Y, d, d, 180, 90);
+            gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            gp.CloseFigure();
+            return gp;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            List<string> list = Items;
+            Rectangle box = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (GraphicsPath gp = RoundRect(box, 8))
+            {
+                using (SolidBrush b = new SolidBrush(dragOver ? Color.FromArgb(36, 33, 58) : cInput)) g.FillPath(b, gp);
+                if (list.Count == 0 || dragOver)
+                    using (Pen pen = new Pen(dragOver ? cAccent : cBorder, dragOver ? 2f : 1f))
+                    {
+                        pen.DashStyle = DashStyle.Dash;
+                        g.DrawPath(pen, gp);
+                    }
+            }
+            if (list.Count == 0)
+            {
+                using (Font fi = PxFont("Segoe MDL2 Assets", 15f))
+                using (Font ft = PxFont("Segoe UI", 8.5f, FontStyle.Bold))
+                using (Font fs = PxFont("Segoe UI", 8f))
+                {
+                    string t1 = ch < 0 ? "Drop a texture set here" : "Drop images here";
+                    string t2 = ch < 0 ? "or click to pick files (sorted by name)" : "or click to browse";
+                    int cy = Height / 2;
+                    TextRenderer.DrawText(g, char.ConvertFromUtf32(0xE898), fi, new Rectangle(0, cy - 36, Width, 24), dragOver ? cAccent : cMuted,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    TextRenderer.DrawText(g, t1, ft, new Rectangle(0, cy - 10, Width, 18), cText, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g, t2, fs, new Rectangle(0, cy + 8, Width, 18), cMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+                }
+                return;
+            }
+            int cap = Cap, n = Math.Min(list.Count, cap);
+            bool overflow = list.Count > cap;
+            using (Font fb = PxFont("Segoe UI", 7f, FontStyle.Bold))
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    Rectangle r = CellRect(i);
+                    bool moreCell = overflow && i == cap - 1;
+                    Image img;
+                    bool has = f.thumbCache.TryGetValue(list[i], out img);
+                    using (GraphicsPath cp = RoundRect(r, 5))
+                    {
+                        if (has && img != null)
+                        {
+                            g.SetClip(cp);
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(img, r);
+                            g.ResetClip();
+                        }
+                        else
+                        {
+                            using (SolidBrush b = new SolidBrush(cBtn)) g.FillPath(b, cp);
+                            string ex = has ? Path.GetExtension(list[i]).TrimStart('.').ToUpperInvariant() : "...";
+                            TextRenderer.DrawText(g, ex, fb, r, cMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                        }
+                        if (moreCell)
+                        {
+                            using (SolidBrush b = new SolidBrush(Color.FromArgb(190, 17, 18, 24))) g.FillPath(b, cp);
+                            using (Font fm = PxFont("Segoe UI", 9f, FontStyle.Bold))
+                                TextRenderer.DrawText(g, "+" + (list.Count - cap + 1), fm, r, cText,
+                                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                            continue;
+                        }
+                        if (i == hover) using (Pen pen = new Pen(cAccentHover, 2f)) g.DrawPath(pen, cp);
+                    }
+                    // Varyasyon numarası (kanallar bu sırayla eşleşir)
+                    string num = (i + 1).ToString();
+                    Rectangle nb = new Rectangle(r.X + 2, r.Bottom - 15, num.Length > 1 ? 18 : 13, 13);
+                    using (GraphicsPath bp = RoundRect(nb, 4))
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(200, 17, 18, 24))) g.FillPath(b, bp);
+                    TextRenderer.DrawText(g, num, fb, nb, cText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    if (i == hover)
+                    {
+                        Rectangle xr = XRect(r);
+                        using (SolidBrush b = new SolidBrush(cDanger)) g.FillEllipse(b, xr);
+                        using (Pen pen = new Pen(Color.White, 1.5f))
+                        {
+                            g.DrawLine(pen, xr.X + 4.5f, xr.Y + 4.5f, xr.Right - 4.5f, xr.Bottom - 4.5f);
+                            g.DrawLine(pen, xr.Right - 4.5f, xr.Y + 4.5f, xr.X + 4.5f, xr.Bottom - 4.5f);
+                        }
+                    }
+                }
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = HitCell(e.Location);
+            if (h == hover) return;
+            hover = h;
+            Invalidate();
+            List<string> list = Items;
+            string tip = h >= 0 && h < list.Count ? (h + 1) + ".  " + Path.GetFileName(list[h]) + "\n" + Path.GetDirectoryName(list[h])
+                : (ch < 0 ? "Drop image files or a folder." : "Drop images here or click to browse.");
+            f.tips.SetToolTip(this, tip);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != -1) { hover = -1; Invalidate(); }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (execDepth > 0) return;
+            List<string> list = Items;
+            int h = HitCell(e.Location);
+            bool more = h == Cap - 1 && list.Count > Cap;
+            if (h >= 0 && !more)
+            {
+                if (e.Button == MouseButtons.Right || XRect(CellRect(h)).Contains(e.Location)) { hover = -1; f.MtxRemove(ch, h); }
+                return;
+            }
+            if (e.Button == MouseButtons.Left) f.MtxBrowse(ch);
+        }
+
+        protected override void OnDragEnter(DragEventArgs e)
+        {
+            base.OnDragEnter(e);
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)) { e.Effect = DragDropEffects.Copy; dragOver = true; Invalidate(); }
+            else e.Effect = DragDropEffects.None;
+        }
+
+        protected override void OnDragLeave(EventArgs e)
+        {
+            base.OnDragLeave(e);
+            dragOver = false;
+            Invalidate();
+        }
+
+        protected override void OnDragDrop(DragEventArgs e)
+        {
+            base.OnDragDrop(e);
+            dragOver = false;
+            Invalidate();
+            string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths != null && paths.Length > 0) f.MtxAdd(ch, paths);
+        }
+    }
+
+    // ================= Macros sayfası =================
+    // 3ds Max'in Macro Recorder'ı ile kayıt: Record bölmeye işaret yazıp kaydediciyi açar, Stop işaretten sonrasını okur.
+    // Kayıt MAXScript tarafında temizlenir (seçili / yeni objeler göreli hale gelir), burada düzenlenip kaydedilir.
+    const int MacroPage = 8;
+    TextBox mcCode;
+    ListBox mcList;
+    Label mcRecBtn, mcStopBtn;
+    Panel mcDot;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int SetWindowTheme(IntPtr h, string app, string idList);
+
+    delegate bool EnumWinProc(IntPtr h, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumWinProc cb, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool EnumChildWindows(IntPtr parent, EnumWinProc cb, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int GetClassName(IntPtr h, System.Text.StringBuilder sb, int max);
+
+    // Bu Max sürecinin Scintilla bölmeleri (Listener + Macro Recorder). Yalnızca kendi pencerelerimiz gezilir ve sınıf adı
+    // mesajsız okunur: önceki sürüm masaüstündeki TÜM pencerelerin metnini soruyordu; render alan başka bir Max cevap
+    // veremeyince bu Max kilitlenip kapandı.
+    List<IntPtr> OwnScintillas()
+    {
+        uint me = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        List<IntPtr> tops = new List<IntPtr>();
+        EnumWinProc topCb = delegate (IntPtr h, IntPtr l)
+        {
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == me) tops.Add(h);
+            return true;
+        };
+        EnumWindows(topCb, IntPtr.Zero);
+        List<IntPtr> res = new List<IntPtr>();
+        System.Text.StringBuilder sb = new System.Text.StringBuilder(64);
+        EnumWinProc childCb = delegate (IntPtr h, IntPtr l)
+        {
+            sb.Length = 0;
+            GetClassName(h, sb, 64);
+            if (sb.ToString() == "MXS_Scintilla" && !res.Contains(h)) res.Add(h);
+            return true;
+        };
+        foreach (IntPtr t in tops) EnumChildWindows(t, childCb, IntPtr.Zero);
+        GC.KeepAlive(topCb);
+        GC.KeepAlive(childCb);
+        return res;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr SendMessageTimeoutW(IntPtr h, int m, IntPtr w, IntPtr l, int flags, int timeout, out IntPtr result);
+
+    // Bölme metni: Unicode WM_GETTEXTLENGTH / WM_GETTEXT, zaman aşımlı. Max'in Scintilla'sı metni UTF-16 verir
+    // (karakter başına 2 bayt): ilk sürüm bayt sayıp yarım tampon ayırdığı için bellek taşıyor ve Max çöküyordu.
+    // UIAccessor.GetWindowText ise uzun metni kesiyordu.
+    static string SciText(IntPtr hw)
+    {
+        const int SMTO_ABORTIFHUNG = 2, WM_GETTEXT = 0x0D, WM_GETTEXTLENGTH = 0x0E;
+        IntPtr r;
+        if (SendMessageTimeoutW(hw, WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 1500, out r) == IntPtr.Zero) return string.Empty;
+        int len = r.ToInt32();
+        if (len <= 0) return string.Empty;
+        IntPtr buf = System.Runtime.InteropServices.Marshal.AllocHGlobal((len + 1) * 2 + 64);
+        try
+        {
+            if (SendMessageTimeoutW(hw, WM_GETTEXT, new IntPtr(len + 1), buf, SMTO_ABORTIFHUNG, 1500, out r) == IntPtr.Zero) return string.Empty;
+            int got = Math.Max(0, Math.Min(len, r.ToInt32()));
+            return System.Runtime.InteropServices.Marshal.PtrToStringUni(buf, got);
+        }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buf); }
+    }
+
+    // İşaret bu Max'in bir bölmesinde var mı
+    public bool SciHas(string marker)
+    {
+        foreach (IntPtr h in OwnScintillas()) if (SciText(h).IndexOf(marker, StringComparison.Ordinal) >= 0) return true;
+        return false;
+    }
+
+    // İşaretten sonraki metin (yoksa "")
+    public string SciAfter(string marker)
+    {
+        foreach (IntPtr h in OwnScintillas())
+        {
+            string t = SciText(h);
+            int i = t.LastIndexOf(marker, StringComparison.Ordinal);
+            if (i >= 0) return t.Substring(i + marker.Length);
+        }
+        return string.Empty;
+    }
+
+    // Teşhis: bulunan bölme sayısı
+    public int SciCount() { return OwnScintillas().Count; }
+
+    // Teşhis: her bölmenin okunan uzunluğu ve başı
+    public string SciDiag()
+    {
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        foreach (IntPtr h in OwnScintillas())
+        {
+            string t = SciText(h);
+            sb.Append(h.ToInt64() + ": " + t.Length + " [" +
+                (t.Length > 30 ? t.Substring(0, 30) : t).Replace("\r", "\\r").Replace("\n", "\\n") + "]; ");
+        }
+        return sb.ToString();
+    }
+
+    public void MacroSetCode(string s)
+    {
+        if (mcCode == null) return;
+        mcCode.Text = (s ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
+    }
+
+    public void MacroSetName(string s)
+    {
+        TextBox tb;
+        if (texts.TryGetValue("mcName", out tb)) tb.Text = s ?? "";
+    }
+
+    // "a|b|c" -> liste; sel: seçilecek ad (yoksa önceki seçim korunur)
+    public void MacroSetList(string items, string sel)
+    {
+        if (mcList == null) return;
+        string prev = sel;
+        if (string.IsNullOrEmpty(prev) && mcList.SelectedItem != null) prev = mcList.SelectedItem.ToString();
+        mcList.BeginUpdate();
+        mcList.Items.Clear();
+        if (!string.IsNullOrEmpty(items))
+            foreach (string it in items.Split('|')) if (it.Length > 0) mcList.Items.Add(it);
+        int i = prev == null ? -1 : mcList.Items.IndexOf(prev);
+        if (i >= 0) mcList.SelectedIndex = i;
+        else if (mcList.Items.Count > 0) mcList.SelectedIndex = 0;
+        mcList.EndUpdate();
+    }
+
+    public string MacroSelected()
+    {
+        return (mcList != null && mcList.SelectedItem != null) ? mcList.SelectedItem.ToString() : string.Empty;
+    }
+
+    public void MacroSetRecording(bool on)
+    {
+        if (mcDot == null) return;
+        mcDot.BackColor = on ? cErr : cFaint;
+        SetLabelText("mcState", on ? "Recording...  do your steps, then press Stop." : "Not recording");
+        SetBtnEnabled(mcRecBtn, !on);
+        SetBtnEnabled(mcStopBtn, on);
+    }
+
+    void BuildMacroPage()
+    {
+        Panel pg = NewPage(MacroPage);
+
+        Section(pg, "Record");
+        Panel c = Card(pg, 1, "Recorder", "Uses 3ds Max's Macro Recorder", 216);
+        Panel st = Pnl(c, 16, 62, 273, 34, cInput, 7);
+        mcDot = Pnl(st, 12, 13, 8, 8, cFaint, 4);
+        namedLabels["mcState"] = Lbl(st, "Not recording", 28, 0, 240, 34, 8.5f, false, cText, ContentAlignment.MiddleLeft, null);
+        mcRecBtn = Btn(c, "●  Record", 16, 104, 132, 40, "mcRec", true);
+        mcStopBtn = Btn(c, "■  Stop", 157, 104, 132, 40, "mcStop", false);
+        SetBtnEnabled(mcStopBtn, false);
+        Lbl(c, "Select the object first, then Record. Objects you had selected and objects created while " +
+            "recording are replayed on the current selection.", 16, 152, 273, 48, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+
+        c = Card(pg, 2, "Recorded Steps", "MAXScript: edit freely before saving", 392);
+        Panel cb = Pnl(c, 16, 62, 273, 220, cInput, 7);
+        mcCode = new TextBox();
+        mcCode.Multiline = true;
+        mcCode.ScrollBars = ScrollBars.Both;
+        mcCode.WordWrap = false;
+        mcCode.AcceptsTab = true;
+        mcCode.BorderStyle = BorderStyle.None;
+        mcCode.BackColor = cInput;
+        mcCode.ForeColor = cText;
+        mcCode.Font = PxFont("Consolas", 8.5f);
+        mcCode.SetBounds(8, 6, 259, 208);
+        // Koyu kaydırma çubukları (Windows 10+; desteklenmezse varsayılan kalır)
+        mcCode.HandleCreated += delegate { try { SetWindowTheme(mcCode.Handle, "DarkMode_Explorer", null); } catch { } };
+        HookFocus(mcCode);
+        cb.Controls.Add(mcCode);
+        texts["mcCode"] = mcCode;
+        Muted(c, "Name", 16, 290, 60, 28);
+        Txt(c, 76, 290, 213, "mcName");
+        Label tr = Btn(c, "Test on Selection", 16, 330, 132, 36, "mcTest", false);
+        tips.SetToolTip(tr, "Runs the steps above on the selected objects (Ctrl+Z undoes it).");
+        Btn(c, "Save Macro", 157, 330, 132, 36, "mcSave", true);
+
+        Section(pg, "Library");
+        c = Card(pg, 1, "My Macros", "Saved in your 3ds Max settings folder", 402);
+        Panel lb = Pnl(c, 16, 62, 273, 200, cInput, 7);
+        mcList = new ListBox();
+        mcList.BorderStyle = BorderStyle.None;
+        mcList.BackColor = cInput;
+        mcList.ForeColor = cText;
+        mcList.Font = PxFont("Segoe UI", 9f);
+        mcList.IntegralHeight = false;
+        mcList.DrawMode = DrawMode.OwnerDrawFixed;
+        mcList.ItemHeight = 26;
+        mcList.SetBounds(4, 4, 265, 192);
+        mcList.DrawItem += DrawMacroItem;
+        mcList.DoubleClick += delegate { if (execDepth == 0 && mcList.SelectedItem != null) Exec("MT_UIAction \"mcPlay\""); };
+        HookFocus(mcList);
+        lb.Controls.Add(mcList);
+        Toggle(c, 16, 272, 273, "mcEach", "Run on each selected object", true);
+        Label pl = Btn(c, "▶  Play", 16, 306, 273, 40, "mcPlay", true);
+        tips.SetToolTip(pl, "Runs the selected macro (double-click also plays). Ctrl+Z undoes it.");
+        Btn(c, "Edit", 16, 354, 86, 32, "mcEdit", false);
+        Btn(c, "Delete", 109, 354, 86, 32, "mcDel", false);
+        Label mb = Btn(c, "Make Button", 202, 354, 87, 32, "mcBtn", false);
+        tips.SetToolTip(mb, "Creates a 3ds Max action (category \"MaxTools Macros\"):\n" +
+            "Customize > Customize User Interface puts it on a toolbar, quad menu or hotkey.");
+    }
+
+    void DrawMacroItem(object sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= mcList.Items.Count) return;
+        bool sel = (e.State & DrawItemState.Selected) != 0;
+        using (SolidBrush bg = new SolidBrush(sel ? cNavActive : cInput))
+            e.Graphics.FillRectangle(bg, e.Bounds);
+        if (sel)
+            using (SolidBrush ac = new SolidBrush(cAccent))
+                e.Graphics.FillRectangle(ac, e.Bounds.X, e.Bounds.Y + 5, 3, e.Bounds.Height - 10);
+        TextRenderer.DrawText(e.Graphics, "▶", mcList.Font, new Rectangle(e.Bounds.X + 8, e.Bounds.Y, 20, e.Bounds.Height),
+            sel ? cAccent : cFaint, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        TextRenderer.DrawText(e.Graphics, mcList.Items[e.Index].ToString(), mcList.Font,
+            new Rectangle(e.Bounds.X + 28, e.Bounds.Y, e.Bounds.Width - 32, e.Bounds.Height), sel ? Color.White : cText,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
     static List<Panel>[] MakePanelLists()
@@ -1245,6 +2160,17 @@ public class MTForm : Form
         Segment(c, 16, 62, 273, "uvDir", new string[] { "Auto", "Horizontal", "Vertical" }, 1);
         Toggle(c, 16, 100, 273, "uvRect", "Rectangularize strips", true);
         Btn(c, "Straighten Shells", 16, 134, 273, 36, "straight", false);
+
+        c = Card(pg, 1, "UV to Flat Mesh", "Lay the model out flat by its UVs", 248);
+        Muted(c, "Map channel", 16, 62, 130, 28);
+        Num(c, 157, 62, "uvfCh", 1, 1, 99, 132);
+        Toggle(c, 16, 98, 273, "uvfReal", "Real-world size (match surface area)", true);
+        Toggle(c, 16, 126, 273, "uvfMorph", "Add Morpher (flat ↔ original shape)", true);
+        Label fb = Btn(c, "Create Flat Mesh", 16, 162, 273, 36, "uvFlat", true);
+        tips.SetToolTip(fb, "Creates <object>_UVFlat next to each selected object. Model details on the flat mesh,\n" +
+            "add Skin Wrap to them (control object: the flat mesh), then set the Morpher to 100%.");
+        Lbl(c, "UV seams split vertices: a hidden <object>_UVFlat_3D twin with the same topology is the morph target.",
+            16, 204, 273, 32, 8f, false, cMuted, ContentAlignment.TopLeft, null);
     }
 
     void BuildNamePage()
@@ -1902,7 +2828,9 @@ public class MTForm : Form
 
     // Ondalıklı kutular (uzunluk, derece) için spinner; adım değerin büyüklüğüne göre
     static readonly string[] FloatFields = { "tlLen", "tlWid", "tlGrout", "tlBevel", "tlHeight", "tlOffU", "tlOffV", "cThick",
-                                             "tlRotJit", "tlTilt" };
+                                             "tlRotJit", "tlTilt", "mtxRLvl", "mtxIor", "mtxGloss", "mtxBStr", "mtxTile" };
+    // Üst sınırı olan ondalık kutular (0..1 oranlar)
+    static readonly string[] UnitFields = { "mtxRLvl", "mtxGloss" };
 
     void FloatSpinner(Panel bg, TextBox t, string name)
     {
@@ -1925,6 +2853,7 @@ public class MTForm : Form
         {
             double v = Math.Round(start + steps * step, 4);
             if (!allowNeg && v < 0) v = 0;
+            if (Array.IndexOf(UnitFields, name) >= 0 && v > 1) v = 1;
             string txt = v.ToString("0.0##", System.Globalization.CultureInfo.InvariantCulture) + unit;
             if (t.Text == txt) return;
             t.Text = txt;
