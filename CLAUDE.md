@@ -85,6 +85,12 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
 - Batch'te render alırken `renderers.current = Default_Scanline_Renderer()` yap: kullanıcının varsayılanı Corona, geçiş
   sınırı olmadan render bitmiyor (Corona testi gerekiyorsa `progressive_passLimit` ver).
 
+## Modeling > Edges: Quad Chamfer (`MT_QuadChamfer`)
+- Kullanıcının istediği: köşe TEK dörtgen (Quad tipinin "3 dörtgen" köşesi değil). Elle yaptığı iki aşamalı yöntem
+  otomatik: 1) üst/alt yüzlere bakan keskin kenarlar, 2) yan yüzler arası keskin kenarlar + köşedeki şerit ek kenarları;
+  her aşama düz pah (segments 0, standart). Seçim yok, bütün obje (Min angle). Ayrıntı ARCHITECTURE §8.1.
+- Chamfer modifier'ın açı filtresini kapat (varsayılan min 20°: eğri yüzeyde hiçbir şey yapmıyor).
+
 ## UV sayfası: UV to Flat Mesh (`MT_UVFlat`)
 - UV yerleşimini düz mesh yapar (gerçek ölçü) + aynı topolojide gizli 3B ikiz + Morpher (%0 düz, %100 şekil). Orijinal
   obje Morpher hedefi OLAMAZ (UV dikişleri noktaları böler). Ayrıntı ARCHITECTURE §8.2.

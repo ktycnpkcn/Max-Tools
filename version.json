@@ -1,7 +1,7 @@
 {
-  "version": "4.6",
-  "build": 35,
-  "notes": "Live update: Tiles, Cables, UVW Map, LOD and Collision update while you change settings; moving a cable point regenerates its route. Number fields: drag the arrows up / down. Group Attach / Detach. LOD and Collision now replace their previous result.",
+  "version": "4.7",
+  "build": 36,
+  "notes": "New MultiTexture page: Corona materials with several maps per channel (drag & drop, texture sets sorted by name, matched variations, gloss / bump from diffuse, rotation). New Macros page: record your steps and replay them on any selection. Quad Chamfer: flat chamfer with a single quad at every corner. UV to Flat Mesh with Morpher. Tiles: fit-per-tile UVs, tile only selected polygons, Load from Selected, Release Selected.",
   "files": [
     "MaxTools.ms",
     "MaxToolsUI.cs",

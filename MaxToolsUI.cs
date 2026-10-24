@@ -2048,6 +2048,17 @@ public class MTForm : Form
         Btn(c, "Detach Splines", 16, 150, 132, 36, "splDetach", false);
         Btn(c, "Attach Splines", 157, 150, 132, 36, "splAttach", false);
 
+        // Kenarlar: köşelerde üçgen bırakmayan chamfer
+        Section(pg, "Edges");
+        c = Card(pg, 1, "Quad Chamfer", "Flat chamfer, every corner one quad (no triangles)", 248);
+        TileRow(c, 62, "Amount", "chfAmt", "0.5cm", "Chamfer width.");
+        TileNum(c, 98, "Min angle °", "chfAng", 30, 1, 179, "Only edges sharper than this are chamfered (flat areas stay untouched).");
+        Label qb = Btn(c, "Chamfer Selected Objects", 16, 136, 273, 36, "qch", true);
+        tips.SetToolTip(qb, "No edge selection needed: all sharp edges of the selected Editable Poly objects.\n" +
+            "Like doing it by hand: top / bottom edges first, then the vertical edges, so each corner is one quad.");
+        Lbl(c, "Top / bottom edges are chamfered first, then the vertical ones: corners become a single quad. " +
+            "Works on Editable Poly without modifiers.", 16, 182, 273, 48, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+
         // Gruplar
         Section(pg, "Group");
         c = Card(pg, 1, "Group", "The new group is selected right away", 246);
@@ -2828,7 +2839,7 @@ public class MTForm : Form
 
     // Ondalıklı kutular (uzunluk, derece) için spinner; adım değerin büyüklüğüne göre
     static readonly string[] FloatFields = { "tlLen", "tlWid", "tlGrout", "tlBevel", "tlHeight", "tlOffU", "tlOffV", "cThick",
-                                             "tlRotJit", "tlTilt", "mtxRLvl", "mtxIor", "mtxGloss", "mtxBStr", "mtxTile" };
+                                             "tlRotJit", "tlTilt", "mtxRLvl", "mtxIor", "mtxGloss", "mtxBStr", "mtxTile", "chfAmt" };
     // Üst sınırı olan ondalık kutular (0..1 oranlar)
     static readonly string[] UnitFields = { "mtxRLvl", "mtxGloss" };
 
@@ -2880,7 +2891,7 @@ public class MTForm : Form
 
     // Birimli uzunluk kutuları (odaktan çıkınca biçimlenir)
     readonly List<string> lenFields = new List<string>(new string[] {
-        "tlLen", "tlWid", "tlGrout", "tlBevel", "tlHeight", "tlOffU", "tlOffV", "cThick" });
+        "tlLen", "tlWid", "tlGrout", "tlBevel", "tlHeight", "tlOffU", "tlOffV", "cThick", "chfAmt" });
 
     // "1" -> "1.0cm", "0,35 mm" -> "0.35mm"; sayı okunamazsa metin olduğu gibi kalır
     static string NormLen(string s)

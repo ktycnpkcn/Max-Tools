@@ -5116,6 +5116,126 @@ fn MT_UVFlat ch realSize addMorph =
 )
 
 -- =========================================
+-- QUAD CHAMFER (Modeling > Edges)
+-- Tek seferde düz pah (0 segment) 3 pahın buluştuğu köşeye üçgen koyar. Kullanıcının elle yaptığı iki aşamalı yöntem
+-- köşeyi TEK dörtgen yapar: 1) üst / alt yüzlere bakan keskin kenarlar pahlanır, 2) dikey (iki yan yüz arasındaki)
+-- keskin kenarlar + 1. aşama şeritlerinin köşedeki ek kenarları (iki şerit yüzü arasındaki kenar, dikey kenarın ucunda)
+-- pahlanır. Seçim gerekmez, bütün obje; yalnızca Min angle'dan keskin kenarlar. "Yukarı" = objenin kendi Z ekseni.
+-- Pah yüzleri geçici malzeme ID'si alır (yeni yüzleri bulmak için), sonunda komşu yüzün ID'sine döner.
+-- Chamfer modifier: selectionoption 1 (stack seçimi), segments 0, chamfertype 1 (standart), açı filtresi kapalı.
+-- =========================================
+global MT_QchTag1 = 9991
+global MT_QchTag2 = 9992
+
+-- Yüz normalinin objenin kendi eksenlerindeki Z bileşeni (polyop normalleri dünya uzayında)
+fn MT_QchLocalNz o f = (((polyop.getFaceNormal o f) * (inverse (o.transform.rotationpart as matrix3))).z)
+
+-- Kenar keskin mi (iki yüzü arasındaki açı > minimum); açık kenar sayılmaz
+fn MT_QchHard o e cosLim =
+(
+    local fs = (polyop.getFacesUsingEdge o e) as array
+    fs.count == 2 and (dot (polyop.getFaceNormal o fs[1]) (polyop.getFaceNormal o fs[2])) < cosLim
+)
+
+fn MT_QchApply o es amt tag =
+(
+    polyop.setEdgeSelection o es
+    local m = Chamfer()
+    addModifier o m
+    m.selectionoption = 1
+    m.amount = amt
+    m.segments = 0
+    m.chamfertype = 1
+    try (m.limiteffect = false; m.useminangle = false; m.usemaxangle = false) catch()
+    m.setmaterial = true
+    m.materialID = tag
+    maxOps.CollapseNodeTo o 1 true
+)
+
+-- Geçici ID'li yüzlere komşu (gerçek ID'li) yüzün ID'si verilir; komşusu da geçiciyse sonraki turda
+fn MT_QchRestoreIDs o =
+(
+    local todo = #()
+    for f = 1 to polyop.getNumFaces o do
+    (
+        local fid = polyop.getFaceMatID o f
+        if fid == MT_QchTag1 or fid == MT_QchTag2 do append todo f
+    )
+    local guard = 0
+    while todo.count > 0 and guard < 20 do
+    (
+        local rest = #()
+        for f in todo do
+        (
+            local got = 0
+            for e in (polyop.getEdgesUsingFace o f) while got == 0 do
+                for g in (polyop.getFacesUsingEdge o e) where g != f do
+                (
+                    local id = polyop.getFaceMatID o g
+                    if id != MT_QchTag1 and id != MT_QchTag2 do got = id
+                )
+            if got > 0 then polyop.setFaceMatID o f got else append rest f
+        )
+        todo = rest
+        guard += 1
+    )
+    for f in todo do polyop.setFaceMatID o f 1
+)
+
+fn MT_QuadChamfer amtStr minAng =
+(
+    local amt = MT_DecodeLen amtStr 0
+    local cosLim = cos (amax 1.0 (amin 179.0 minAng))
+    local objs = for o in selection where superClassOf o == GeometryClass and not (isGroupHead o) collect o
+    if amt <= 0 then MaxTools_Status "Quad Chamfer  ·  Amount must be greater than 0 (e.g. 0.5cm)." type:#warn
+    else if objs.count == 0 then MaxTools_Status "Quad Chamfer  ·  Select Editable Poly objects." type:#warn
+    else
+    (
+        local done = 0, skipped = #()
+        undo "Quad Chamfer" on
+        (
+            for o in objs do
+            (
+                if classOf o.baseObject != Editable_Poly or o.modifiers.count > 0 then append skipped o.name
+                else
+                (
+                    -- 1) üst / alt yüzlere bakan keskin kenarlar
+                    local es1 = #{}
+                    for f = 1 to polyop.getNumFaces o where abs (MT_QchLocalNz o f) > 0.5 do
+                        for e in (polyop.getEdgesUsingFace o f) where MT_QchHard o e cosLim do es1[e] = true
+                    if not es1.isEmpty do MT_QchApply o es1 amt MT_QchTag1
+                    -- 2) iki yan yüz arasındaki keskin kenarlar (pah şeritleri hariç) + köşedeki şerit ek kenarları
+                    local es2 = #{}
+                    for e = 1 to polyop.getNumEdges o do
+                    (
+                        local fs = (polyop.getFacesUsingEdge o e) as array
+                        if fs.count == 2 and (polyop.getFaceMatID o fs[1]) != MT_QchTag1 and (polyop.getFaceMatID o fs[2]) != MT_QchTag1 and \
+                           abs (MT_QchLocalNz o fs[1]) <= 0.5 and abs (MT_QchLocalNz o fs[2]) <= 0.5 and MT_QchHard o e cosLim do es2[e] = true
+                    )
+                    local ends = polyop.getVertsUsingEdge o es2
+                    for e in (polyop.getEdgesUsingVert o ends) where not es2[e] do
+                    (
+                        local fs = (polyop.getFacesUsingEdge o e) as array
+                        if fs.count == 2 and (polyop.getFaceMatID o fs[1]) == MT_QchTag1 and (polyop.getFaceMatID o fs[2]) == MT_QchTag1 do es2[e] = true
+                    )
+                    if not es2.isEmpty do MT_QchApply o es2 amt MT_QchTag2
+                    MT_QchRestoreIDs o
+                    polyop.setEdgeSelection o #{}
+                    if not es1.isEmpty or not es2.isEmpty do done += 1
+                )
+            )
+        )
+        redrawViews()
+        if done == 0 and skipped.count > 0 then
+            MaxTools_Status ("Quad Chamfer  ·  Needs Editable Poly without modifiers (collapse first): " + skipped[1] + ".") type:#warn
+        else if done == 0 then MaxTools_Status "Quad Chamfer  ·  No sharp edges found (lower Min angle)." type:#warn
+        else MaxTools_Status ("Quad Chamfer  ·  " + done as string + " object(s) chamfered, corners are quads." + \
+            (if skipped.count > 0 then "  Skipped (not Editable Poly / has modifiers): " + skipped[1] + "." else "")) \
+            type:(if skipped.count > 0 then #warn else #ok)
+    )
+)
+
+-- =========================================
 -- ARAYÜZ KÖPRÜSÜ (C#)
 -- Arayüz MaxToolsUI.cs içinde, C# olarak çalışır. MAXScript tarafında .NET olay işleyicisi yoktur;
 -- C# butonları MT_UIAction "<id>" komutunu çalıştırır, değerler GetInt / GetText ile okunur.
@@ -5409,6 +5529,7 @@ fn MT_Action id =
         "paste":     MT_Paste()
         "splAttach": MT_SplineAttach()
         "splDetach": MT_SplineDetach()
+        "qch":       MT_QuadChamfer (MT_Text "chfAmt") (MT_Num "chfAng")
         "group":     MT_Group()
         "ungroup":   MT_Ungroup()
         "grpOpen":   MT_GroupOpen false

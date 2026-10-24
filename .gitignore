@@ -4,3 +4,4 @@ _update/
 _update_backup/
 *.zip
 dev/probe_*.txt
+dev/*.max

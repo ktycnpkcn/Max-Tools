@@ -1,4 +1,4 @@
-MAX TOOLS  v4.6
+MAX TOOLS  v4.7
 Fast modeling, UV and game-ready tools for Autodesk 3ds Max 2024+
 ===================================================================
 
@@ -85,6 +85,10 @@ Modeling  (sections; jump to a section from the left menu)
  Split & Merge
    Attach / Detach        Detach elements into objects, attach + center pivot,
                           detach / attach splines
+ Edges
+   Quad Chamfer           Flat chamfer of all sharp edges (above Min angle) of the selected Editable Poly
+                          objects, no edge selection needed. Top / bottom edges are chamfered first, then
+                          the vertical ones, so every corner is a single quad instead of a triangle.
  Group
    Group                  Group (new group is selected), Ungroup, Open, Open Recursively, Close,
                           Attach / Detach (same as the 3ds Max Group menu)
