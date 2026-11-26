@@ -163,7 +163,7 @@ public class MTForm : Form
     // ----- Durum -----
     Panel content, progTrack, progFill, statusDot, indicator;
     Label title, subtitle, statusText;
-    const int PageCount = 8;
+    const int PageCount = 9;
     Panel[] pages = new Panel[PageCount];
     Panel[] navs = new Panel[PageCount];
     Label[] navIco = new Label[PageCount], navTxt = new Label[PageCount];
@@ -207,9 +207,10 @@ public class MTForm : Form
         new string[] { "Cables", "Route-based cable and tape generator" },
         new string[] { "Tiles", "Parquet and tiles on any flat surface" },
         new string[] { "MultiTexture", "Corona materials with several maps per channel" },
-        new string[] { "Macros", "Record your steps once, replay them on any selection" }
+        new string[] { "Macros", "Record your steps once, replay them on any selection" },
+        new string[] { "Spline Array", "Railings, fences and parts repeated along a spline" }
     };
-    static readonly int[] PageIcons = new int[] { 0xE70F, 0xE8A9, 0xE8AC, 0xE7FC, 0xE71B, 0xE80A, 0xE790, 0xE7C8 };
+    static readonly int[] PageIcons = new int[] { 0xE70F, 0xE8A9, 0xE8AC, 0xE7FC, 0xE71B, 0xE80A, 0xE790, 0xE7C8, 0xE81E };
 
     static List<Control>[] MakeCardLists()
     {
@@ -349,6 +350,7 @@ public class MTForm : Form
         BuildTilesPage();
         BuildMtxPage();
         BuildMacroPage();
+        BuildSaPage();
         BuildNavSubs();
 
         // Durum çubuğu
@@ -1022,7 +1024,7 @@ public class MTForm : Form
     void LiveToggle(Panel c, int y, string name, string tip)
     {
         // Hızlı üreticilerde (Tiles, Cables) varsayılan açık; LOD / Collision ağır, UVW seçime dokunur: kapalı
-        bool on = name == "tlLive" || name == "cblLive";
+        bool on = name == "tlLive" || name == "cblLive" || name == "saLive";
         Toggle(c, 16, y, 273, name, "Live update", on);
         Label hint = Lbl(c, "auto", 240, y + 4, 49, 18, 7.5f, true, cAccent, ContentAlignment.MiddleRight, null);
         tips.SetToolTip(hint, tip);
@@ -2052,12 +2054,14 @@ public class MTForm : Form
         Section(pg, "Edges");
         c = Card(pg, 1, "Quad Chamfer", "Flat chamfer, every corner one quad (no triangles)", 248);
         TileRow(c, 62, "Amount", "chfAmt", "0.5cm", "Chamfer width.");
-        TileNum(c, 98, "Min angle °", "chfAng", 30, 1, 179, "Only edges sharper than this are chamfered (flat areas stay untouched).");
-        Label qb = Btn(c, "Chamfer Selected Objects", 16, 136, 273, 36, "qch", true);
-        tips.SetToolTip(qb, "No edge selection needed: all sharp edges of the selected Editable Poly objects.\n" +
+        TileNum(c, 98, "Min angle °", "chfAng", 30, 1, 179,
+            "Object mode: only edges sharper than this are chamfered (flat areas stay untouched).");
+        Label qb = Btn(c, "Quad Chamfer", 16, 136, 273, 36, "qch", true);
+        tips.SetToolTip(qb, "Edge mode with edges selected: only those edges.\n" +
+            "Object mode: all sharp edges of the selected Editable Poly objects.\n" +
             "Like doing it by hand: top / bottom edges first, then the vertical edges, so each corner is one quad.");
-        Lbl(c, "Top / bottom edges are chamfered first, then the vertical ones: corners become a single quad. " +
-            "Works on Editable Poly without modifiers.", 16, 182, 273, 48, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+        Lbl(c, "Edge mode: selected edges only. Object mode: all sharp edges. Corners become a single quad. " +
+            "Editable Poly without modifiers.", 16, 182, 273, 48, 8f, false, cMuted, ContentAlignment.TopLeft, null);
 
         // Gruplar
         Section(pg, "Group");
@@ -2252,6 +2256,25 @@ public class MTForm : Form
             16, 204, 273, 36, 8f, false, cMuted, ContentAlignment.TopLeft, null);
         LiveToggle(c, 244, "colLive", "Rebuilds the collision of the selected object as you change settings.");
         Btn(c, "Create Collision", 16, 280, 273, 36, "col", true);
+
+        c = Card(pg, 2, "Unreal FBX Export", "Exports at 0,0,0, then puts objects back", 316);
+        Segment(c, 16, 62, 273, "uexMode", new string[] { "File per object", "One file" }, 1);
+        Muted(c, "File name", 16, 100, 80, 28);
+        Txt(c, 100, 100, 189, "uexName");
+        Muted(c, "Folder", 16, 136, 80, 28);
+        Txt(c, 100, 136, 145, "uexDir");
+        Btn(c, "...", 253, 136, 36, 28, "uexBrowse", false);
+        Toggle(c, 16, 172, 273, "uexCol", "Include collision (UCX_ / UBX_ / USP_)", true);
+        Lbl(c, "Pivot goes to 0,0,0 (rotation, scale unchanged).\nEmpty name = object names; per object: Name_1, _2...\nEmpty folder = scene folder.",
+            16, 204, 273, 50, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+        Btn(c, "Export to Unreal", 16, 264, 273, 36, "uex", true);
+    }
+
+    // MAXScript'in metin kutusunu doldurması (ör. seçilen klasör)
+    public void SetText(string name, string v)
+    {
+        TextBox tb;
+        if (texts.TryGetValue(name, out tb)) tb.Text = v;
     }
 
     // ================= Kablo sayfası =================
@@ -2610,6 +2633,493 @@ public class MTForm : Form
         suppressNotify = false;
     }
 
+    // ================= Spline Array (9. sayfa) =================
+    // RailClone benzeri katmanlı dizi. Katmanlar burada (C#) tutulur; MAXScript tanımı SaDef() ile okur:
+    // "genel~katman~katman" (kayıt "anahtar:değer|..."). Sonuç objesi tanımı MT_ArrayDef'te saklar, SaApply geri yükler.
+    // Katman kontrolleri ortak adlar kullanır (saH, saRW...): katman seçilince değerler kontrollere yüklenir,
+    // kontrol değişince (ValueChanged -> SaStore) seçili katmana yazılır.
+    const int SaPage = 9;
+
+    class SaLayer
+    {
+        public bool Rail;
+        public Dictionary<string, string> V;
+    }
+
+    readonly List<SaLayer> saLayers = new List<SaLayer>();
+    int saCur = -1;
+    bool saFilling;
+    ListBox saList;
+    Panel saLayerCard, saRailPnl, saPostPnl;
+    Label saLayerHint, saPickObj, saPickAcc, saPickShp, saPickSurf;
+    string saSurfH = "", saSurfN = "";
+    readonly Timer saMoveTimer = new Timer();
+
+    static readonly string[] SaLayerKeys = { "saNm", "saOn", "saH", "saOff", "saId",
+        "saProf", "saRW", "saRD", "saSides", "saTs", "saTe",
+        "saDef", "saPW", "saPD", "saLen", "saFit", "saDrop", "saPlace", "saSp", "saClr", "saEnds", "saCorn", "saEven",
+        "saAccE", "saAlign", "saRot" };
+    static readonly string[] SaGlobalKeys = { "saDetail", "saCAng", "saProj", "saStep" };
+    const int SaCardTop = 238;
+
+    static Dictionary<string, string> SaDefaults(bool rail)
+    {
+        Dictionary<string, string> d = new Dictionary<string, string>();
+        d["saNm"] = rail ? "Rail" : "Posts"; d["saOn"] = "1"; d["saH"] = rail ? "100.0cm" : "0.0cm"; d["saOff"] = "0.0cm"; d["saId"] = "1";
+        if (rail)
+        {
+            d["saProf"] = "1"; d["saRW"] = "5.0cm"; d["saRD"] = "5.0cm"; d["saSides"] = "12";
+            d["saTs"] = "0.0cm"; d["saTe"] = "0.0cm"; d["saShp"] = ""; d["saShpN"] = "";
+        }
+        else
+        {
+            d["saDef"] = "1"; d["saPW"] = "5.0cm"; d["saPD"] = "5.0cm"; d["saLen"] = "100.0cm"; d["saFit"] = "0"; d["saDrop"] = "0";
+            d["saPlace"] = "1"; d["saSp"] = "100.0cm"; d["saClr"] = "0.0cm"; d["saEnds"] = "1"; d["saCorn"] = "1"; d["saEven"] = "1";
+            d["saAccE"] = "0"; d["saAlign"] = "1"; d["saRot"] = "0";
+            d["saObj"] = ""; d["saObjN"] = ""; d["saAcc"] = ""; d["saAccN"] = "";
+        }
+        return d;
+    }
+
+    static SaLayer SaNew(bool rail, string name, params string[] kv)
+    {
+        SaLayer L = new SaLayer();
+        L.Rail = rail;
+        L.V = SaDefaults(rail);
+        L.V["saNm"] = name;
+        for (int i = 0; i + 1 < kv.Length; i += 2) L.V[kv[i]] = kv[i + 1];
+        return L;
+    }
+
+    void BuildSaPage()
+    {
+        Panel pg = NewPage(SaPage);
+        Section(pg, "Layers");
+
+        // --- Katman listesi ---
+        Panel c = Card(pg, 1, "Layers", "Built in list order (Fill uses the posts above it)", 470);
+        Panel lbg = Pnl(c, 16, 62, 273, 226, cInput, 8);
+        saList = new ListBox();
+        saList.BorderStyle = BorderStyle.None;
+        saList.BackColor = cInput;
+        saList.ForeColor = cText;
+        saList.Font = PxFont("Segoe UI", 9f);
+        saList.IntegralHeight = false;
+        saList.DrawMode = DrawMode.OwnerDrawFixed;
+        saList.ItemHeight = 36;
+        saList.SetBounds(4, 4, 265, 218);
+        saList.DrawItem += DrawSaItem;
+        saList.SelectedIndexChanged += delegate { if (!saFilling) SaSelect(saList.SelectedIndex); };
+        saList.KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Delete) { e.Handled = true; SaDelete(); } };
+        HookFocus(saList);
+        lbg.Controls.Add(saList);
+
+        Label b = Btn(c, "+ Rail", 16, 298, 86, 32, null, false);
+        b.Click += delegate { SaAdd(true); };
+        tips.SetToolTip(b, "Horizontal part swept along the path (handrail, bottom rail...).");
+        b = Btn(c, "+ Posts", 109, 298, 86, 32, null, false);
+        b.Click += delegate { SaAdd(false); };
+        tips.SetToolTip(b, "Object repeated along the path (posts, balusters, lamps...).");
+        b = Btn(c, "Delete", 203, 298, 86, 32, null, false);
+        b.Click += delegate { SaDelete(); };
+        b = Btn(c, "▲  Up", 16, 338, 86, 32, null, false);
+        b.Click += delegate { SaMove(-1); };
+        b = Btn(c, "▼  Down", 109, 338, 86, 32, null, false);
+        b.Click += delegate { SaMove(1); };
+        b = Btn(c, "Duplicate", 203, 338, 86, 32, null, false);
+        b.Click += delegate { SaDuplicate(); };
+        b = Btn(c, "Railing Preset", 16, 378, 132, 32, null, false);
+        b.Click += delegate { SaPreset(); SetStatus("Spline Array  ·  Railing preset: posts, balusters, top and bottom rail.", 1); };
+        tips.SetToolTip(b, "Replaces the layers with a ready railing: posts at ends / corners / every 150cm,\n" +
+            "balusters filling between them, a top rail and a bottom rail.");
+        b = Btn(c, "Clear All", 157, 378, 132, 32, null, false);
+        b.Click += delegate { saLayers.Clear(); SaRefreshList(-1); LiveTrigger("saLayers"); };
+        Lbl(c, "Select a spline and press Generate. Stairs: turn on\nProject onto surface, and Drop to surface on balusters.",
+            16, 418, 273, 40, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+
+        // --- Yol ve üretim (bütün katmanlar) ---
+        c = Card(pg, 1, "Path & Generate", "Shared by all layers", 412);
+        TileNum(c, 62, "Curve detail", "saDetail", 8, 1, 32, "Steps per curved spline segment. Straight segments are never split.");
+        TileNum(c, 98, "Corner angle °", "saCAng", 10, 1, 90,
+            "Turns sharper than this are corners (corner posts, hard edges). Slope changes count too:\n" +
+            "the start and end of a stair run get a corner post.");
+        Toggle(c, 16, 134, 273, "saProj", "Project path onto surface below", false);
+        foreach (Control ch in c.Controls)
+            if (ch is Label && ((Label)ch).Text == "Project path onto surface below")
+                tips.SetToolTip(ch, "The path is dropped onto the geometry below it (ramps, stairs, terrain).\n" +
+                    "Draw the path flat in the Top view over the stairs.");
+        TileRow(c, 166, "Step smoothing", "saStep", "25.0cm",
+            "With projection: steps are smoothed into the line over the step noses. Use a bit more than\n" +
+            "the riser height (e.g. 25cm). 0 = follow the surface exactly (ramps, terrain).");
+        Muted(c, "Surface", 16, 202, 80, 28);
+        saPickSurf = Btn(c, "All objects", 100, 202, 160, 28, "saPickSurf", false);
+        tips.SetToolTip(saPickSurf, "Object used by Project / Drop to surface. Not picked: any visible object below.");
+        SaClearBtn(c, 202, "saSurf");
+        LiveToggle(c, 240, "saLive", "Rebuilds the selected array as you change settings, and updates arrays when their path is edited.");
+        Label ld = Btn(c, "Load from Selected", 16, 278, 132, 32, "saLoad", false);
+        tips.SetToolTip(ld, "Puts the layers of the selected array back into the panel. Changes then update that array.");
+        Label rl = Btn(c, "Release Selected", 157, 278, 132, 32, "saRelease", false);
+        tips.SetToolTip(rl, "Unlinks the selected arrays: they become normal objects, the path no longer changes them.");
+        Btn(c, "Generate Array", 16, 320, 273, 40, "saGen", true);
+        Lbl(c, "Result: <path>_Array, one mesh. Material IDs per layer.", 16, 368, 273, 30, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+
+        // --- Seçili katman ---
+        c = Card(pg, 2, "Layer", "Settings of the selected layer", 500);
+        saLayerCard = c;
+        saLayerHint = Lbl(c, "", 16, 36, 280, 18, 8.5f, false, cAccentHover, ContentAlignment.MiddleLeft, null);
+        Muted(c, "Name", 16, 62, 130, 28);
+        Txt(c, 157, 62, 132, "saNm");
+        Toggle(c, 16, 98, 273, "saOn", "Enabled", true);
+        TileRow(c, 130, "Height", "saH", "0.0cm",
+            "Vertical distance from the path. Rail: centre of the profile. Posts: bottom of the part.");
+        TileRow(c, 166, "Side offset", "saOff", "0.0cm", "Horizontal shift to the right of the path direction (negative = left).");
+        TileNum(c, 202, "Material ID", "saId", 1, 0, 99, "Material ID of this layer. 0 = keep the picked object's own IDs.");
+
+        // Rail ayarları
+        c = Pnl(saLayerCard, 0, SaCardTop, CardW, 254, cCard, 0);
+        saRailPnl = c;
+        Muted(c, "Profile", 16, 0, 80, 30);
+        Segment(c, 100, 0, 189, "saProf", new string[] { "Rect", "Round", "Shape" }, 1);
+        TileRow(c, 38, "Width / Diameter", "saRW", "5.0cm", "Rect: width. Round: diameter.");
+        TileRow(c, 74, "Thickness", "saRD", "5.0cm", "Rect: height of the profile.");
+        TileNum(c, 110, "Round sides", "saSides", 12, 3, 64, "Sides of the round profile.");
+        Muted(c, "Shape", 16, 146, 80, 28);
+        saPickShp = Btn(c, "Pick shape...", 100, 146, 160, 28, "saPickShp", false);
+        tips.SetToolTip(saPickShp, "Profile = a closed spline (first spline). Drawn in its local XY, placed by its pivot.\n" +
+            "Local X goes to the right of the path, Y up.");
+        SaClearBtn(c, 146, "saShp");
+        TileRow(c, 182, "Trim start", "saTs", "0.0cm", "Shortens the rail at the start of an open path.");
+        TileRow(c, 218, "Trim end", "saTe", "0.0cm", "Shortens the rail at the end of an open path.");
+
+        // Posts ayarları
+        c = Pnl(saLayerCard, 0, SaCardTop, CardW, 560, cCard, 0);
+        saPostPnl = c;
+        Muted(c, "Object", 16, 0, 80, 28);
+        saPickObj = Btn(c, "Default part", 100, 0, 160, 28, "saPickObj", false);
+        tips.SetToolTip(saPickObj, "Your own part. It stands on its bottom, its local X follows the path.\n" +
+            "Not picked: a box / cylinder with the size below.");
+        SaClearBtn(c, 0, "saObj");
+        Muted(c, "Default", 16, 36, 80, 30);
+        Segment(c, 100, 36, 189, "saDef", new string[] { "Box", "Cylinder" }, 1);
+        TileRow(c, 74, "Width / Diameter", "saPW", "5.0cm", "Default part width (cylinder: diameter).");
+        TileRow(c, 110, "Depth", "saPD", "5.0cm", "Default box depth.");
+        TileRow(c, 146, "Height", "saLen", "100.0cm", "Default part height (and the target height for Stretch / Drop).");
+        Toggle(c, 16, 180, 273, "saFit", "Stretch picked object to Height", false);
+        Toggle(c, 16, 208, 273, "saDrop", "Drop to surface (stairs)", false);
+        foreach (Control ch in c.Controls)
+            if (ch is Label && ((Label)ch).Text == "Drop to surface (stairs)")
+                tips.SetToolTip(ch, "The bottom goes down to the surface below (each step), the top stays at\n" +
+                    "path + Height + part height: balusters reach the handrail on every step.");
+        Muted(c, "Place", 16, 242, 80, 30);
+        Segment(c, 100, 242, 189, "saPlace", new string[] { "Spacing", "Fill", "None" }, 1);
+        foreach (Label sl in segLabels["saPlace"])
+            tips.SetToolTip(sl, "Spacing: along the path, between corners.\nFill: between the posts of the layers above (balusters).\n" +
+                "None: only ends / corners.");
+        TileRow(c, 280, "Spacing", "saSp", "100.0cm", "Distance between parts.");
+        TileRow(c, 316, "Clearance", "saClr", "0.0cm", "Keeps parts this far away from the span ends (posts, corners).");
+        Toggle(c, 16, 350, 130, "saEnds", "At ends", true);
+        Toggle(c, 157, 350, 132, "saCorn", "At corners", true);
+        Toggle(c, 16, 378, 273, "saEven", "Even spacing (fit each span)", true);
+        Muted(c, "Accent", 16, 412, 80, 28);
+        saPickAcc = Btn(c, "Pick object...", 100, 412, 160, 28, "saPickAcc", false);
+        tips.SetToolTip(saPickAcc, "A different part that replaces every Nth part (decorative baluster, lamp...).");
+        SaClearBtn(c, 412, "saAcc");
+        TileNum(c, 448, "Accent every Nth", "saAccE", 0, 0, 999, "Every Nth part becomes the accent object (0 = off).");
+        Muted(c, "Align", 16, 484, 80, 30);
+        Segment(c, 100, 484, 189, "saAlign", new string[] { "Upright", "Follow slope" }, 1);
+        TileNum(c, 522, "Rotation °", "saRot", 0, 0, 359, "Extra turn of each part around its vertical axis.");
+
+        saMoveTimer.Interval = 250;
+        saMoveTimer.Tick += delegate
+        {
+            if (Control.MouseButtons != MouseButtons.None) return;   // hâlâ sürükleniyor
+            saMoveTimer.Stop();
+            if (IsDisposed) return;
+            if (execDepth > 0) { saMoveTimer.Start(); return; }
+            Exec("MT_UIAction \"saMovedLive\"");
+        };
+        SaPreset();
+    }
+
+    // Seçili objeyi temizleyen küçük × butonu
+    void SaClearBtn(Panel c, int y, string key)
+    {
+        Label x = Btn(c, "×", 265, y, 24, 28, null, false);
+        tips.SetToolTip(x, "Clear");
+        x.Click += delegate { if (execDepth == 0) SaSetObj(key, "", ""); };
+    }
+
+    void DrawSaItem(object sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= saLayers.Count) return;
+        SaLayer L = saLayers[e.Index];
+        bool sel = (e.State & DrawItemState.Selected) != 0;
+        bool on = SaV(L, "saOn") == "1";
+        using (SolidBrush bg = new SolidBrush(sel ? cNavActive : cInput))
+            e.Graphics.FillRectangle(bg, e.Bounds);
+        if (sel)
+            using (SolidBrush ac = new SolidBrush(cAccent))
+                e.Graphics.FillRectangle(ac, e.Bounds.X, e.Bounds.Y + 5, 3, e.Bounds.Height - 10);
+        Rectangle ib = new Rectangle(e.Bounds.X + 10, e.Bounds.Y + 9, 18, 18);
+        using (Pen pen = new Pen(on ? cAccent : cFaint, 3f))
+        {
+            if (L.Rail) { e.Graphics.DrawLine(pen, ib.Left, ib.Top + 6, ib.Right, ib.Top + 6); e.Graphics.DrawLine(pen, ib.Left, ib.Bottom - 4, ib.Right, ib.Bottom - 4); }
+            else { e.Graphics.DrawLine(pen, ib.Left + 4, ib.Top, ib.Left + 4, ib.Bottom); e.Graphics.DrawLine(pen, ib.Right - 4, ib.Top, ib.Right - 4, ib.Bottom); }
+        }
+        Color tc = !on ? cFaint : sel ? Color.White : cText;
+        TextRenderer.DrawText(e.Graphics, SaV(L, "saNm"), saList.Font,
+            new Rectangle(e.Bounds.X + 36, e.Bounds.Y + 2, e.Bounds.Width - 40, 18), tc,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        using (Font sf = PxFont("Segoe UI", 7.5f))
+            TextRenderer.DrawText(e.Graphics, SaSummary(L), sf,
+                new Rectangle(e.Bounds.X + 36, e.Bounds.Y + 18, e.Bounds.Width - 40, 16), on ? cMuted : cFaint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    static string SaV(SaLayer L, string k)
+    {
+        string v;
+        return L.V.TryGetValue(k, out v) ? v : "";
+    }
+
+    static string SaSummary(SaLayer L)
+    {
+        if (L.Rail)
+        {
+            string p = SaV(L, "saProf");
+            string prof = p == "2" ? "Round Ø" + SaV(L, "saRW")
+                        : p == "3" ? "Shape " + (SaV(L, "saShpN") == "" ? "(not picked)" : SaV(L, "saShpN"))
+                        : "Rect " + SaV(L, "saRW") + " × " + SaV(L, "saRD");
+            return prof + "  ·  h " + SaV(L, "saH");
+        }
+        string pl = SaV(L, "saPlace");
+        string where = pl == "2" ? "Fill " + SaV(L, "saSp") : pl == "3" ? "Ends / corners" : "Every " + SaV(L, "saSp");
+        string obj = SaV(L, "saObjN");
+        if (obj == "") obj = SaV(L, "saDef") == "2" ? "Cylinder" : "Box";
+        return where + "  ·  " + obj + (SaV(L, "saDrop") == "1" ? "  ·  drop" : "");
+    }
+
+    void SaRefreshList(int sel)
+    {
+        saFilling = true;
+        saList.BeginUpdate();
+        saList.Items.Clear();
+        for (int i = 0; i < saLayers.Count; i++) saList.Items.Add(i);
+        if (sel >= saLayers.Count) sel = saLayers.Count - 1;
+        if (sel >= 0) saList.SelectedIndex = sel;
+        saList.EndUpdate();
+        saFilling = false;
+        saCur = sel;
+        SaLoadPanel();
+    }
+
+    void SaSelect(int i)
+    {
+        saCur = (i >= 0 && i < saLayers.Count) ? i : -1;
+        SaLoadPanel();
+    }
+
+    // Seçili katmanın değerlerini kontrollere yükler, türüne göre alt paneli gösterir
+    void SaLoadPanel()
+    {
+        bool has = saCur >= 0 && saCur < saLayers.Count;
+        foreach (Control ch in saLayerCard.Controls)
+            if (ch != saRailPnl && ch != saPostPnl && ch.Top >= 60) ch.Visible = has;
+        saRailPnl.Visible = has && saLayers[saCur].Rail;
+        saPostPnl.Visible = has && !saLayers[saCur].Rail;
+        int h = !has ? 100 : SaCardTop + (saLayers[saCur].Rail ? saRailPnl.Height : saPostPnl.Height) + 8;
+        if (saLayerCard.Height != h)
+        {
+            saLayerCard.Height = h;
+            Round(saLayerCard, 12);
+            LayoutCards(SaPage - 1);
+        }
+        if (!has)
+        {
+            saLayerHint.Text = "Add a layer (or press Railing Preset).";
+            return;
+        }
+        SaLayer L = saLayers[saCur];
+        saLayerHint.Text = (L.Rail ? "Rail" : "Posts") + "  ·  layer " + (saCur + 1) + " of " + saLayers.Count;
+        suppressNotify = true;
+        foreach (string k in SaLayerKeys)
+        {
+            string v;
+            if (L.V.TryGetValue(k, out v)) SetPanelValue(k, v);
+        }
+        suppressNotify = false;
+        SaShowObjs();
+    }
+
+    void SaShowObjs()
+    {
+        bool has = saCur >= 0 && saCur < saLayers.Count;
+        string o = has ? SaV(saLayers[saCur], "saObjN") : "";
+        string a = has ? SaV(saLayers[saCur], "saAccN") : "";
+        string s = has ? SaV(saLayers[saCur], "saShpN") : "";
+        saPickObj.Text = o == "" ? "Default part" : o;
+        saPickAcc.Text = a == "" ? "Pick object..." : a;
+        saPickShp.Text = s == "" ? "Pick shape..." : s;
+        saPickSurf.Text = saSurfN == "" ? "All objects" : saSurfN;
+    }
+
+    // Kontrol değişti: seçili katmana yaz
+    void SaStore(string name)
+    {
+        if (saCur < 0 || saCur >= saLayers.Count || Array.IndexOf(SaLayerKeys, name) < 0) return;
+        saLayers[saCur].V[name] = ValueOf(name);
+        saList.Invalidate();
+    }
+
+    void SaAdd(bool rail)
+    {
+        CommitEdit();
+        int n = 1;
+        foreach (SaLayer x in saLayers) if (x.Rail == rail) n++;
+        SaLayer L = SaNew(rail, (rail ? "Rail " : "Posts ") + n);
+        int at = saCur >= 0 ? saCur + 1 : saLayers.Count;
+        saLayers.Insert(at, L);
+        SaRefreshList(at);
+        LiveTrigger("saLayers");
+    }
+
+    void SaDelete()
+    {
+        if (saCur < 0 || saCur >= saLayers.Count) return;
+        saLayers.RemoveAt(saCur);
+        SaRefreshList(Math.Min(saCur, saLayers.Count - 1));
+        LiveTrigger("saLayers");
+    }
+
+    void SaDuplicate()
+    {
+        if (saCur < 0 || saCur >= saLayers.Count) return;
+        CommitEdit();
+        SaLayer src = saLayers[saCur];
+        SaLayer L = new SaLayer();
+        L.Rail = src.Rail;
+        L.V = new Dictionary<string, string>(src.V);
+        L.V["saNm"] = SaV(src, "saNm") + " copy";
+        saLayers.Insert(saCur + 1, L);
+        SaRefreshList(saCur + 1);
+        LiveTrigger("saLayers");
+    }
+
+    void SaMove(int dir)
+    {
+        int j = saCur + dir;
+        if (saCur < 0 || j < 0 || j >= saLayers.Count) return;
+        CommitEdit();
+        SaLayer t = saLayers[saCur];
+        saLayers[saCur] = saLayers[j];
+        saLayers[j] = t;
+        SaRefreshList(j);
+        LiveTrigger("saLayers");
+    }
+
+    // Hazır korkuluk: dikmeler (uç / köşe / 150cm), aralarını dolduran çubuklar, üst ve alt küpeşte
+    void SaPreset()
+    {
+        CommitEdit();
+        saLayers.Clear();
+        saLayers.Add(SaNew(false, "Posts", "saPW", "6.0cm", "saPD", "6.0cm", "saLen", "100.0cm", "saSp", "150.0cm", "saId", "1"));
+        saLayers.Add(SaNew(false, "Balusters", "saPW", "2.0cm", "saPD", "2.0cm", "saH", "10.0cm", "saLen", "86.0cm",
+            "saPlace", "2", "saSp", "12.0cm", "saEnds", "0", "saCorn", "0", "saId", "2"));
+        saLayers.Add(SaNew(true, "Top rail", "saRW", "6.0cm", "saRD", "4.0cm", "saH", "98.0cm", "saId", "3"));
+        saLayers.Add(SaNew(true, "Bottom rail", "saRW", "4.0cm", "saRD", "4.0cm", "saH", "10.0cm", "saId", "3"));
+        SaRefreshList(0);
+        LiveTrigger("saLayers");
+    }
+
+    static string SaClean(string s)
+    {
+        return (s ?? "").Replace("~", "").Replace("|", "").Replace(":", "").Replace("=", "").Replace("\"", "")
+                        .Replace("\\", "").Replace("\r", "").Replace("\n", "");
+    }
+
+    // ----- MAXScript'in çağırdıkları -----
+    public string SaDef()
+    {
+        List<string> recs = new List<string>();
+        List<string> g = new List<string>();
+        foreach (string k in SaGlobalKeys) g.Add(k + ":" + SaClean(ValueOf(k)));
+        g.Add("saSurf:" + SaClean(saSurfH));
+        g.Add("saSurfN:" + SaClean(saSurfN));
+        recs.Add(string.Join("|", g.ToArray()));
+        foreach (SaLayer L in saLayers)
+        {
+            List<string> f = new List<string>();
+            f.Add("t:" + (L.Rail ? "rail" : "post"));
+            foreach (KeyValuePair<string, string> kv in L.V) f.Add(kv.Key + ":" + SaClean(kv.Value));
+            recs.Add(string.Join("|", f.ToArray()));
+        }
+        return string.Join("~", recs.ToArray());
+    }
+
+    // Kayıtlı tanımı panele yükler (Live tetiklenmez); katman sayısını döndürür
+    public int SaApply(string def)
+    {
+        if (string.IsNullOrEmpty(def)) return 0;
+        string[] recs = def.Split('~');
+        saLayers.Clear();
+        suppressNotify = true;
+        for (int r = 0; r < recs.Length; r++)
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>();
+            foreach (string p in recs[r].Split('|'))
+            {
+                int i = p.IndexOf(':');
+                if (i > 0) d[p.Substring(0, i)] = p.Substring(i + 1);
+            }
+            if (r == 0)
+            {
+                foreach (KeyValuePair<string, string> kv in d)
+                {
+                    if (kv.Key == "saSurf") saSurfH = kv.Value;
+                    else if (kv.Key == "saSurfN") saSurfN = kv.Value;
+                    else if (Array.IndexOf(SaGlobalKeys, kv.Key) >= 0) SetPanelValue(kv.Key, kv.Value);
+                }
+                continue;
+            }
+            string t;
+            d.TryGetValue("t", out t);
+            SaLayer L = new SaLayer();
+            L.Rail = t == "rail";
+            L.V = SaDefaults(L.Rail);
+            foreach (KeyValuePair<string, string> kv in d) if (kv.Key != "t") L.V[kv.Key] = kv.Value;
+            saLayers.Add(L);
+        }
+        suppressNotify = false;
+        SaRefreshList(saLayers.Count > 0 ? 0 : -1);
+        liveTimer.Stop();
+        return saLayers.Count;
+    }
+
+    // Seçilen obje: key saObj / saAcc / saShp (seçili katman) ya da saSurf (genel); handle "" = temizle
+    public void SaSetObj(string key, string handle, string name)
+    {
+        name = SaClean(name);
+        if (key == "saSurf") { saSurfH = handle; saSurfN = name; }
+        else if (saCur >= 0 && saCur < saLayers.Count)
+        {
+            saLayers[saCur].V[key] = handle;
+            saLayers[saCur].V[key + "N"] = name;
+            if (key == "saShp" && handle != "") { saLayers[saCur].V["saProf"] = "3"; SegSelect("saProf", 3); }
+            saList.Invalidate();
+        }
+        SaShowObjs();
+        LiveTrigger(key);
+    }
+
+    // Yol düzenlendi (MAXScript change handler): fare bırakılınca bir kez güncelle
+    public void SaPathMoved()
+    {
+        int on;
+        if (!states.TryGetValue("saLive", out on) || on != 1) return;
+        saMoveTimer.Stop();
+        saMoveTimer.Start();
+    }
+
     void ShowPage(int i)
     {
         for (int k = 1; k <= PageCount; k++)
@@ -2747,6 +3257,8 @@ public class MTForm : Form
 
     void ValueChanged(string name)
     {
+        // Spline Array katman değeri seçili katmana yazılır (MAXScript çalışırken de: Generate'e basınca onaylanan kutu)
+        if (!suppressNotify && name.StartsWith("sa")) SaStore(name);
         if (suppressNotify || execDepth > 0) return;
         if (notify.Contains(name))
         {
@@ -2769,6 +3281,7 @@ public class MTForm : Form
         else if (name.StartsWith("uvw")) { tg = "uvwLive"; act = "uvwApply"; }
         else if (name.StartsWith("lod")) { tg = "lodLive"; act = "lod"; }
         else if (name.StartsWith("col")) { tg = "colLive"; act = "col"; }
+        else if (name.StartsWith("sa")) { tg = "saLive"; act = "saGen"; }
         else if (notify.Contains(name)) { tg = "cblLive"; act = "cblGen"; }
         int on;
         if (tg == null || !states.TryGetValue(tg, out on) || on != 1) return;
@@ -2839,7 +3352,8 @@ public class MTForm : Form
 
     // Ondalıklı kutular (uzunluk, derece) için spinner; adım değerin büyüklüğüne göre
     static readonly string[] FloatFields = { "tlLen", "tlWid", "tlGrout", "tlBevel", "tlHeight", "tlOffU", "tlOffV", "cThick",
-                                             "tlRotJit", "tlTilt", "mtxRLvl", "mtxIor", "mtxGloss", "mtxBStr", "mtxTile", "chfAmt" };
+                                             "tlRotJit", "tlTilt", "mtxRLvl", "mtxIor", "mtxGloss", "mtxBStr", "mtxTile", "chfAmt",
+                                             "saH", "saOff", "saRW", "saRD", "saTs", "saTe", "saPW", "saPD", "saLen", "saSp", "saClr", "saStep" };
     // Üst sınırı olan ondalık kutular (0..1 oranlar)
     static readonly string[] UnitFields = { "mtxRLvl", "mtxGloss" };
 
@@ -2848,7 +3362,7 @@ public class MTForm : Form
         double start = 0, step = 1;
         string unit = "";
         bool len = lenFields.Contains(name);
-        bool allowNeg = name == "tlOffU" || name == "tlOffV";
+        bool allowNeg = name == "tlOffU" || name == "tlOffV" || name == "saH" || name == "saOff";
         Spinner(bg, bg.Width - 24, delegate
         {
             string s = (t.Text ?? "").Trim().Replace(',', '.');
@@ -2891,7 +3405,8 @@ public class MTForm : Form
 
     // Birimli uzunluk kutuları (odaktan çıkınca biçimlenir)
     readonly List<string> lenFields = new List<string>(new string[] {
-        "tlLen", "tlWid", "tlGrout", "tlBevel", "tlHeight", "tlOffU", "tlOffV", "cThick", "chfAmt" });
+        "tlLen", "tlWid", "tlGrout", "tlBevel", "tlHeight", "tlOffU", "tlOffV", "cThick", "chfAmt",
+        "saH", "saOff", "saRW", "saRD", "saTs", "saTe", "saPW", "saPD", "saLen", "saSp", "saClr", "saStep" });
 
     // "1" -> "1.0cm", "0,35 mm" -> "0.35mm"; sayı okunamazsa metin olduğu gibi kalır
     static string NormLen(string s)

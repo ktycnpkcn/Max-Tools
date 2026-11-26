@@ -1,4 +1,4 @@
-MAX TOOLS  v4.7
+MAX TOOLS  v4.8
 Fast modeling, UV and game-ready tools for Autodesk 3ds Max 2024+
 ===================================================================
 
@@ -86,8 +86,8 @@ Modeling  (sections; jump to a section from the left menu)
    Attach / Detach        Detach elements into objects, attach + center pivot,
                           detach / attach splines
  Edges
-   Quad Chamfer           Flat chamfer of all sharp edges (above Min angle) of the selected Editable Poly
-                          objects, no edge selection needed. Top / bottom edges are chamfered first, then
+   Quad Chamfer           Flat chamfer: in Edge mode only the selected edges, in Object mode all sharp
+                          edges (above Min angle) of the selected Editable Poly objects. Top / bottom edges are chamfered first, then
                           the vertical ones, so every corner is a single quad instead of a triangle.
  Group
    Group                  Group (new group is selected), Ungroup, Open, Open Recursively, Close,
@@ -184,6 +184,19 @@ Macros
    My Macros              Save, edit, delete and Play (optionally on each selected object, one undo).
                           Make Button: a 3ds Max action in category "MaxTools Macros" for toolbars,
                           quad menus or hotkeys (Customize > Customize User Interface).
+
+Spline Array  (railings, fences, anything repeated along a spline)
+   Layers                 Rail: a profile swept along the path (Rect, Round or your own Shape), mitred
+                          corners, height / side offset / trim. Posts: your own object (or a box /
+                          cylinder) at ends, corners, every N cm, or filling between the posts above
+                          (balusters); an accent object can replace every Nth part.
+   Railing Preset         Posts + balusters + top rail + bottom rail in one click.
+   Stairs and slopes      The path can be 3D (rails follow the slope, posts stay upright). Project path
+                          onto surface drops a flat path onto stairs / ramps; Step smoothing turns the
+                          steps into the line over the step noses. Drop to surface puts each baluster
+                          on its step while its top stays under the handrail.
+   Result                 <path>_Array, one mesh with a material ID per layer. Live update rebuilds it
+                          when settings change or the path is edited. Load from Selected / Release.
 
 TROUBLESHOOTING
 ---------------

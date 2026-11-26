@@ -99,7 +99,7 @@ sayı; Segment: 1..n; Toggle: 1/0), `GetText(name)`, `SetLabelText(key,text)`, `
 
 - **Pencere:** kenarlıksız, `WM_NCHITTEST` ile kenardan boyutlandırma, sol menü + başlık + içerik + durum çubuğu.
   `#if MAXFORM` `MaxCustomControls.MaxForm`, değilse `Form`. Koyu tema renkleri sınıf başında (`cBg, cCard, cAccent`...).
-- **Sayfalar:** `PageCount = 8`: 1 Modeling, 2 UV, 3 Naming, 4 LOD & Collision, 5 Cables, 6 Tiles, 7 MultiTexture, 8 Macros. `PageInfo` (başlık/alt
+- **Sayfalar:** `PageCount = 9`: 1 Modeling, 2 UV, 3 Naming, 4 LOD & Collision, 5 Cables, 6 Tiles, 7 MultiTexture, 8 Macros, 9 Spline Array. `PageInfo` (başlık/alt
   başlık), `PageIcons` (Segoe MDL2). `NewPage(idx)` → `NoJumpPanel` (AutoScroll; `ScrollToControl` override: odak
   değişince sayfa zıplamasın — yoksa tıklanan buton imlecin altından kayıyordu).
 - **Kart / bölüm:** `Card(pg, col, title, sub, h)` 305px kart; `col` 2 sütunlu düzende tercih. `Section(pg, "Title")`
@@ -145,7 +145,7 @@ sayı; Segment: 1..n; Toggle: 1/0), `GetText(name)`, `SetLabelText(key,text)`, `
 ### 8.1 Modeling (bölümler)
 | Bölüm | Kart | id → fonksiyon | Not |
 |---|---|---|---|
-| Edges | Quad Chamfer | `qch`→`MT_QuadChamfer amt minAng` (chfAmt / chfAng) | Tek seferde düz pah (0 segment) 3 pahın buluştuğu köşeye üçgen koyar. Quad Chamfer tipi (1 segment, tension 1) köşeyi 3 dörtgene böler — kullanıcı bunu İSTEMEDİ: köşe TEK dörtgen olmalı. Kullanıcının elle yaptığı iki aşama otomatik: 1) objenin kendi Z'sine göre üst/alt bakan yüzlerin (|nz|>0.5) keskin kenarları, 2) iki yan yüz arasındaki keskin kenarlar (1. aşama şeritleri hariç) + uçlarındaki, iki şerit yüzü arasında kalan köşe kenarı. Her aşama Chamfer modifier (selectionoption 1, segments 0, chamfertype 1, açı filtresi kapalı — varsayılan min 20° eğri yüzeyde hiçbir şey yapmıyordu) + `CollapseNodeTo`. Yeni yüzler geçici mat ID (9991/9992) ile bulunur, `MT_QchRestoreIDs` komşu ID'yi verir. Seçim yok, bütün obje; Editable Poly (modifier'sız). 2024 testi: kutu, kullanıcı modeli, segmentli / döndürülmüş kutu, extrude L duvar (içbükey köşe dahil) → 0 üçgen. |
+| Edges | Quad Chamfer | `qch`→`MT_QuadChamfer amt minAng` (chfAmt / chfAng) | Tek seferde düz pah (0 segment) 3 pahın buluştuğu köşeye üçgen koyar. Quad Chamfer tipi (1 segment, tension 1) köşeyi 3 dörtgene böler — kullanıcı bunu İSTEMEDİ: köşe TEK dörtgen olmalı. Kullanıcının elle yaptığı iki aşama otomatik: 1) objenin kendi Z'sine göre üst/alt bakan yüzlerin (|nz|>0.5) keskin kenarları, 2) iki yan yüz arasındaki keskin kenarlar (1. aşama şeritleri hariç) + uçlarındaki, iki şerit yüzü arasında kalan köşe kenarı. Her aşama Chamfer modifier (selectionoption 1, segments 0, chamfertype 1, açı filtresi kapalı — varsayılan min 20° eğri yüzeyde hiçbir şey yapmıyordu) + `CollapseNodeTo`. Yeni yüzler geçici mat ID (9991/9992) ile bulunur, `MT_QchRestoreIDs` komşu ID'yi verir. Nesne modunda bütün obje (Min angle); **Edge / Border modunda seçili kenarlar** (`MT_QchSelEdges`): seçili üst/alt kenarlar 1. aşama, kalan seçili kenarlar uç konumlarıyla saklanıp 1. pahtan sonra aynı doğru parçası üzerindeki kenar olarak bulunur (`MT_QchOnSeg`; pah numaraları değiştirir ama kenar doğrusunda kısalır), sonunda Edge moduna dönülür. Editable Poly (modifier'sız). 2024 testi: kutu, kullanıcı modeli, segmentli / döndürülmüş kutu, extrude L duvar (içbükey köşe dahil) → 0 üçgen. |
 | Split & Merge | Attach / Detach | `detach`→`MT_Detach`, `attach`→`MT_Attach`, `splDetach`→`MT_SplineDetach`, `splAttach`→`MT_SplineAttach` | Element ayırma (pivot ortalı), attach+center pivot; spline'ları ayır (kopya+diğer spline'ları sil) / birleştir (`addAndWeld base s -1`). |
 | Group | Group | `group`→`MT_Group` (yeni grup seçili), `ungroup`→`MT_Ungroup`, `grpOpen/grpOpenR`→`MT_GroupOpen false/true`, `grpClose`→`MT_GroupClose`, `grpAttach`→`max group attach`, `grpDetach`→`max group detach` | Open/Close Max'in kendi komutlarıyla (`max group open/close`; `setGroupOpen` pembe kutuyu çizmiyordu); iç gruplar `setGroupOpen` ile. |
 | Instances | Make Instances | `instSrc`→`MT_InstPickSource`, `instMake`→`MT_MakeInstances copyMat`, `instSel`→`MT_SelectInstances` | `instanceReplace t src` (modifier dahil, transform korunur, ışıklarda da); farklı superclass atlanır; kaynak `MT_InstSource` (oturumluk), `SetLabelText "instSrc"`. |
@@ -180,6 +180,14 @@ olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkez
   üretimde eskiler silinir; LOD kopyası seçiliyse kaynağına döner (`MT_SourcesOf`).
 - **Collision** (`col`): Convex (hull), Parts (grid kutular), Box, Sphere; Unreal adları `UCX_/UBX_/USP_<ad>_NN`;
   `MT_ColSrc` = kaynak handle; tekrar üretimde eskiler silinir.
+- **Unreal FBX Export** (`uex`→`MT_UnrealExport oneFile withCol dir`, `uexBrowse`→`MT_UExBrowse`; uexMode / uexCol /
+  uexDir): birim = seçimdeki üst düğüm + seçili alt düğümleri (+ collision: `MT_ColSrc` bağı ya da `UCX_<ad>[_NN]` adı;
+  seçili collision kaynağına çevrilir). Üst düğümler pivot 0,0,0'a gelecek kadar ötelenir (dönüş/ölçek/pivot aynı),
+  `exportFile ... selectedOnly:true using:FBXEXP`, transformlar her durumda geri yazılır (`undo off`, `animate off`).
+  File per object: `<klasör>\<ad>.fbx`; One file: tek birimde pivot, çok birimde seçimin taban-ortası merkeze, ad ilk
+  objeden. `uexName` doluysa: One file → o ad; per object → `Ad_1, Ad_2...` (tek birimse yalnızca `Ad`); ".fbx" atılır. FBX ayarları (animasyon/kamera/ışık kapalı, smoothing groups, tangent, Z up) geçici; eskileri geri yüklenir.
+  Klasör boşsa sahnenin klasörü, o da yoksa sorulur; `[UnrealExport] Folder` ini'de. 2024 batch testi: dışa aktarılan
+  FBX içe alınınca pivot 0,0,0, collision göreli yerinde, sahnedeki objeler eski yerinde.
 
 ### 8.5 Cables (5. sayfa, `MT_Cable*`)
 - **Veri modeli:** Rota noktaları yalnızca `CablePoint_R<rota>_<no>` adlı **Dummy**'ler (`MT_CableParse` kalıbı katı;
@@ -297,6 +305,42 @@ olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkez
 - **Test:** arayüzsüz Max'te 40471/40472/50001 gibi UI action'ları süreci çökertiyor → batch testinde bunlar etkisiz
   yapılır; Record/Stop gerçek Max'te denenir. Testler kullanıcının gerçek plugcfg / usermacros klasörüne yazar: sonra temizle.
 
+### 8.9 Spline Array (9. sayfa, `MT_Sa*`) — RailClone benzeri katmanlı dizi
+- **Veri:** katmanlar C#'ta (`saLayers`, `SaLayer{Rail, V}`); kontroller ortak adlı (saH, saRW...), katman seçilince
+  `SaLoadPanel` değerleri yükler, değişen değer `ValueChanged → SaStore` ile seçili katmana yazılır (execDepth'te de).
+  MAXScript tanımı `MT_UI.SaDef()` ile okur: `genel~katman~...`, kayıt `anahtar:değer|...` (user prop'a "=" girmesin diye
+  `:`). Genel: saDetail, saCAng, saProj, saStep, saSurf(+N). Objeler handle + ad (`saObj/saAcc/saShp` + `N`; handle
+  bulunamazsa adla). `SaApply` geri yükler, `SaSetObj key handle name` pick sonucunu yazar.
+- **Butonlar:** `saGen`→`MT_SaGenerate`, `saLoad`, `saRelease`, `saPickObj/Acc/Shp/Surf`→`MT_SaPick key` (pickObject),
+  `saMovedLive`→`MT_SaRegenMoved`. Live: `sa*` → `saGen` (yalnızca seçili sonuç / sonucu olan seçili yol).
+- **Yol:** kopya → `convertToSplineShape`, her spline `MT_SaSplinePts` (eğri segment `detail` parça, düz segment bölünmez),
+  köşe = yön değişimi > saCAng (eğim değişimi dahil). Ölçüler 3B yol uzunluğuyla.
+- **Rail** (`MT_SaSweep`): yol önce dikey (saH) + yatay sağa gönyeli (`MT_SaVertRight`) kaydırılır; segment çerçevesi
+  dir / up (dünya Z'nin dik bileşeni) / side = dir×up; düğümde halka, gelen segment çerçevesinden açıortay düzlemine
+  izdüşümle (gönye). Yüzler `[a,d,c],[c,b,a]` (CCW profil → dışa normal), köşegen gizli. Smoothing: profilin keskin
+  köşeleri (>40°) grupları ayırır, yol köşesinden sonra parity ile ayrı bit seti. UV 1 = 1 m. Açık uçta kulak kırpma
+  kapak (içbükey Shape profili için). Shape profili: ilk spline, shape'in yerel XY'si, pivot = yol çizgisi.
+- **Posts** (`MT_SaPosts`): konumlar = uçlar + köşeler + Spacing (köşe/uç aralıklarında, Even ise eşit bölünmüş) ya da Fill
+  (önceki Posts katmanlarının konumları + köşe/uç arası). Clearance aralık uçlarından uzak tutar. Çerçeve (`MT_SaFrame`):
+  X yatay yol yönü (köşede açıortay), Upright Z dünya / Follow slope eğime dik; yan ofset gönyeli. Parça yerel bbox
+  altıyla oturur; varsayılan parça (Box / Cylinder) ve Stretch Z ölçeğiyle boy alır. Yerleştirme: geçici mesh node
+  (`tmpN`) dönüşümü = `inverse(kaynak.transform) * ölçek * çerçeve`, `meshop.attach out tmpN.mesh targetNode:resN
+  sourceNode:tmpN deleteSourceNode:false` (**deleteSourceNode varsayılanı true: kaynağı siliyor**). 400 parça / 370k yüz
+  ~0.5 sn (2026 batch).
+- **Eğim / merdiven:** `MT_SaProject` yolu ~4cm aralıkla (+ düğümler) yukarıdan ışınla yüzeye indirir (saSurf ya da
+  görünür tüm geometri; yol, sonuçlar, parça kaynakları, geçici node'lar hariç). Step smoothing > 0: `MT_SaStepSmooth`
+  üst zarf — i'den en uzak j: aradaki hiçbir nokta kirişin üstünde değil (eğim(i,k) ≤ eğim(i,j)) ve kirişin altındaki
+  boşluk ≤ tol; iki koşul koşu maksimum / minimum eğimle O(n·pencere). Merdivende burun çizgisi, iniş yönünde de
+  çalışır; sahanlıkta boşluk sınırı çizgiyi zemine indirir. Sonra `MT_SaSimplify`. Posts "Drop to surface": taban yol
+  noktasının 1 birim üstünden aşağı ilk yüzeye, tepe yol + saH + saLen'de kalır (boy uzar). 2026 batch testi: 10 basamak
+  + sahanlık, düz çizilmiş yol → köşe dikmeleri merdiven başı / sonunda, çubuklar basamaklarda, küpeşte burun çizgisinde.
+- **Sonuç:** `<yol>_Array` Editable Mesh, pivot yol pivotunda; `MT_ArraySrc` = yol handle, `MT_ArrayDef` = tanım.
+  Yeniden üretimde eski sonuç modifier'sız Editable Mesh ise YERİNDE (`r.mesh = ...`; seçim / materyal / ad korunur),
+  değilse yenisi adı, materyali, rengi, layer'ı alır. `MT_SaWatch`: sonucu olan yollara `when geometry/transform ...
+  id:#MTSaPaths` → `MT_SaPathChanged` → C# `SaPathMoved` (saLive açıksa, fare bırakılınca) → `MT_SaRegenMoved`: her yol
+  KENDİ kayıtlı tanımıyla, `undo off` (geri alma yolu değiştirir, o da yeniden üretir). Panel kapalıyken güncelleme yok.
+  `#filePostOpen` ve `MT_Build`'de yeniden bağlanır.
+
 ## 9. Sahne veri sözleşmeleri
 
 | Anahtar | Nerede | Anlam |
@@ -312,6 +356,9 @@ olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkez
 | `MT_LODSrc` | user prop (LOD kopyası) | Kaynak node handle |
 | `MT_ColSrc` | user prop (collision) | Kaynak node handle |
 | `#MTCablePts` | change handler id | Kablo noktası taşıma izleme |
+| `MT_ArraySrc` | user prop (Spline Array sonucu) | Yol node handle |
+| `MT_ArrayDef` | user prop (Spline Array sonucu) | Üretildiği tanım (`SaDef` biçimi) |
+| `#MTSaPaths` | change handler id | Spline Array yol düzenleme izleme |
 
 ## 10. Test altyapısı
 

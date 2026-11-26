@@ -1,7 +1,7 @@
 {
-  "version": "4.7",
-  "build": 36,
-  "notes": "New MultiTexture page: Corona materials with several maps per channel (drag & drop, texture sets sorted by name, matched variations, gloss / bump from diffuse, rotation). New Macros page: record your steps and replay them on any selection. Quad Chamfer: flat chamfer with a single quad at every corner. UV to Flat Mesh with Morpher. Tiles: fit-per-tile UVs, tile only selected polygons, Load from Selected, Release Selected.",
+  "version": "4.8",
+  "build": 38,
+  "notes": "New Spline Array page (like RailClone): build railings, fences and anything repeated along a spline from layers. Rails sweep a Rect / Round / your own Shape profile with mitred corners; Posts repeat your own object (or a box / cylinder) at ends, corners, every N cm or between other posts, with an accent object every Nth part. Railing Preset in one click. Works on stairs and slopes: project the path onto the surface, smooth steps into the nosing line, drop balusters onto each step. Live update when settings or the path change. Quad Chamfer: in Edge mode only the selected edges are chamfered.",
   "files": [
     "MaxTools.ms",
     "MaxToolsUI.cs",

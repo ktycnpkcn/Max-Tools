@@ -4,9 +4,9 @@
 -- =========================================
 
 global MT_UI, MT_UIAsm, MT_UIAsmStamp
-global MT_Version = "v4.7  ·  build 36"
+global MT_Version = "v4.8  ·  build 38"
 -- Online güncelleme: GitHub'daki version.json'daki build bu sayıdan büyükse güncelleme önerilir
-global MT_BuildNum = 36
+global MT_BuildNum = 38
 global MT_UpdateBase = "https://raw.githubusercontent.com/ktycnpkcn/Max-Tools/main/"
 global MT_OnUIEvent
 global MT_UFind
@@ -5182,6 +5182,100 @@ fn MT_QchRestoreIDs o =
     for f in todo do polyop.setFaceMatID o f 1
 )
 
+-- Obje Modify panelinde Edge / Border modundaysa seçili kenarlar, değilse undefined (tüm obje)
+fn MT_QchSelEdges o =
+(
+    local res = undefined
+    try
+    (
+        if selection.count == 1 and selection[1] == o and (getCommandPanelTaskMode()) == #modify and \
+           (subObjectLevel == 2 or subObjectLevel == 3) do
+        (
+            local es = polyop.getEdgeSelection o
+            if not es.isEmpty do res = es
+        )
+    )
+    catch (res = undefined)
+    res
+)
+
+-- p, a-b doğru parçası üzerinde mi (pah kenarı kısaltır ama doğrusu aynı kalır)
+fn MT_QchOnSeg p a b tol =
+(
+    local ab = b - a
+    local L2 = dot ab ab
+    if L2 < 1e-12 then false
+    else
+    (
+        local t = (dot (p - a) ab) / L2
+        t > -0.001 and t < 1.001 and (length (p - (a + ab * t))) < tol
+    )
+)
+
+-- Tek obje: selEs undefined = tüm objenin keskin kenarları, bitarray = yalnızca seçili kenarlar. Dönüş: pahlanan kenar sayısı
+fn MT_QchObject o amt cosLim selEs =
+(
+    -- 1) üst / alt yüzlere bakan kenarlar
+    local es1 = #{}
+    local segs = #()   -- seçili modda 2. aşamanın dikey kenarları: uç konumları (pahtan sonra numaralar değişir)
+    if selEs == undefined then
+    (
+        for f = 1 to polyop.getNumFaces o where abs (MT_QchLocalNz o f) > 0.5 do
+            for e in (polyop.getEdgesUsingFace o f) where MT_QchHard o e cosLim do es1[e] = true
+    )
+    else
+    (
+        for e in selEs do
+        (
+            local tb = false
+            for f in (polyop.getFacesUsingEdge o e) where abs (MT_QchLocalNz o f) > 0.5 do tb = true
+            if tb then es1[e] = true
+            else
+            (
+                local ev = polyop.getEdgeVerts o e
+                append segs #(polyop.getVert o ev[1], polyop.getVert o ev[2])
+            )
+        )
+    )
+    local n1 = es1.numberSet
+    if n1 > 0 do MT_QchApply o es1 amt MT_QchTag1
+    -- 2) dikey kenarlar + köşedeki şerit ek kenarları
+    local es2 = #{}
+    if selEs == undefined then
+    (
+        for e = 1 to polyop.getNumEdges o do
+        (
+            local fs = (polyop.getFacesUsingEdge o e) as array
+            if fs.count == 2 and (polyop.getFaceMatID o fs[1]) != MT_QchTag1 and (polyop.getFaceMatID o fs[2]) != MT_QchTag1 and \
+               abs (MT_QchLocalNz o fs[1]) <= 0.5 and abs (MT_QchLocalNz o fs[2]) <= 0.5 and MT_QchHard o e cosLim do es2[e] = true
+        )
+    )
+    else if segs.count > 0 do
+    (
+        local tol = amt * 0.01 + 0.0001
+        for e = 1 to polyop.getNumEdges o do
+        (
+            local ev = polyop.getEdgeVerts o e
+            local p1 = polyop.getVert o ev[1], p2 = polyop.getVert o ev[2]
+            for s in segs where not es2[e] and (MT_QchOnSeg p1 s[1] s[2] tol) and (MT_QchOnSeg p2 s[1] s[2] tol) do es2[e] = true
+        )
+    )
+    if not es2.isEmpty do
+    (
+        local ends = polyop.getVertsUsingEdge o es2
+        for e in (polyop.getEdgesUsingVert o ends) where not es2[e] do
+        (
+            local fs = (polyop.getFacesUsingEdge o e) as array
+            if fs.count == 2 and (polyop.getFaceMatID o fs[1]) == MT_QchTag1 and (polyop.getFaceMatID o fs[2]) == MT_QchTag1 do es2[e] = true
+        )
+    )
+    local n2 = es2.numberSet
+    if n2 > 0 do MT_QchApply o es2 amt MT_QchTag2
+    MT_QchRestoreIDs o
+    polyop.setEdgeSelection o #{}
+    n1 + n2
+)
+
 fn MT_QuadChamfer amtStr minAng =
 (
     local amt = MT_DecodeLen amtStr 0
@@ -5191,7 +5285,7 @@ fn MT_QuadChamfer amtStr minAng =
     else if objs.count == 0 then MaxTools_Status "Quad Chamfer  ·  Select Editable Poly objects." type:#warn
     else
     (
-        local done = 0, skipped = #()
+        local done = 0, skipped = #(), selMode = false
         undo "Quad Chamfer" on
         (
             for o in objs do
@@ -5199,40 +5293,1006 @@ fn MT_QuadChamfer amtStr minAng =
                 if classOf o.baseObject != Editable_Poly or o.modifiers.count > 0 then append skipped o.name
                 else
                 (
-                    -- 1) üst / alt yüzlere bakan keskin kenarlar
-                    local es1 = #{}
-                    for f = 1 to polyop.getNumFaces o where abs (MT_QchLocalNz o f) > 0.5 do
-                        for e in (polyop.getEdgesUsingFace o f) where MT_QchHard o e cosLim do es1[e] = true
-                    if not es1.isEmpty do MT_QchApply o es1 amt MT_QchTag1
-                    -- 2) iki yan yüz arasındaki keskin kenarlar (pah şeritleri hariç) + köşedeki şerit ek kenarları
-                    local es2 = #{}
-                    for e = 1 to polyop.getNumEdges o do
-                    (
-                        local fs = (polyop.getFacesUsingEdge o e) as array
-                        if fs.count == 2 and (polyop.getFaceMatID o fs[1]) != MT_QchTag1 and (polyop.getFaceMatID o fs[2]) != MT_QchTag1 and \
-                           abs (MT_QchLocalNz o fs[1]) <= 0.5 and abs (MT_QchLocalNz o fs[2]) <= 0.5 and MT_QchHard o e cosLim do es2[e] = true
-                    )
-                    local ends = polyop.getVertsUsingEdge o es2
-                    for e in (polyop.getEdgesUsingVert o ends) where not es2[e] do
-                    (
-                        local fs = (polyop.getFacesUsingEdge o e) as array
-                        if fs.count == 2 and (polyop.getFaceMatID o fs[1]) == MT_QchTag1 and (polyop.getFaceMatID o fs[2]) == MT_QchTag1 do es2[e] = true
-                    )
-                    if not es2.isEmpty do MT_QchApply o es2 amt MT_QchTag2
-                    MT_QchRestoreIDs o
-                    polyop.setEdgeSelection o #{}
-                    if not es1.isEmpty or not es2.isEmpty do done += 1
+                    local selEs = MT_QchSelEdges o
+                    if selEs != undefined do selMode = true
+                    if (MT_QchObject o amt cosLim selEs) > 0 do done += 1
                 )
             )
         )
+        -- Seçili kenarlarla çalışıldıysa Edge moduna geri dön
+        if selMode do try (subObjectLevel = 2) catch()
         redrawViews()
         if done == 0 and skipped.count > 0 then
             MaxTools_Status ("Quad Chamfer  ·  Needs Editable Poly without modifiers (collapse first): " + skipped[1] + ".") type:#warn
         else if done == 0 then MaxTools_Status "Quad Chamfer  ·  No sharp edges found (lower Min angle)." type:#warn
-        else MaxTools_Status ("Quad Chamfer  ·  " + done as string + " object(s) chamfered, corners are quads." + \
-            (if skipped.count > 0 then "  Skipped (not Editable Poly / has modifiers): " + skipped[1] + "." else "")) \
+        else MaxTools_Status ("Quad Chamfer  ·  " + (if selMode then "Selected edges chamfered" else done as string + " object(s) chamfered") + \
+            ", corners are quads." + (if skipped.count > 0 then "  Skipped (not Editable Poly / has modifiers): " + skipped[1] + "." else "")) \
             type:(if skipped.count > 0 then #warn else #ok)
     )
+)
+
+-- =========================================
+-- SPLINE ARRAY (9. sayfa, MT_Sa*): RailClone benzeri katmanlı dizi (korkuluk, çit, merdiven korkuluğu...)
+-- Katmanlar C#'ta tutulur; tanım MT_UI.SaDef(): "genel~katman~katman..." (her kayıt "anahtar:değer|...").
+--   Rail  : profil (Rect / Round / Shape) yol boyunca süpürülür. Height = yoldan DİKEY uzaklık (profil merkezi),
+--           Side offset = yatay, yolun sağına; köşelerde gönye. Shape profili kendi pivotuna göre, yerel XY'de.
+--   Posts : obje (seçilmemişse kutu / silindir) yol boyunca çoğaltılır: uçlar, köşeler, Spacing (köşeler arası eşit)
+--           ya da Fill (önceki Posts katmanlarının ARASINI doldurur: korkuluk dikmeleri arası çubuklar); her N'inci
+--           yerine aksan objesi. Obje tabanıyla (yerel bbox alt) yola oturur; yerel X yol yönüne bakar.
+-- Eğim / merdiven: yol 3B olabilir (raylar dikey kaydırılır, dikmeler dik kalır = Upright). "Project onto surface":
+--   yol alttaki yüzeye indirilir; Step smoothing > 0 ise basamaklar burun çizgisine yumuşatılır (boşluğu sınırlı üst
+--   zarf). Posts "Drop to surface": taban alttaki yüzeye (basamağa) iner, tepe yoldan ölçülen yükseklikte kalır.
+-- Sonuç "<yol>_Array" Editable Mesh, pivot yolun pivotunda: MT_ArraySrc = yol handle, MT_ArrayDef = tanım.
+--   Yol düzenlenince (Live) sonuç KENDİ tanımıyla yerinde güncellenir (undo kaydı yok; geri alma yolu değiştirip
+--   yine yeniden üretir).
+-- =========================================
+global MT_SaDirty = #()
+global MT_SaWatch
+
+fn MT_SaRec s =
+(
+    local d = Dictionary #string
+    for f in (filterString s "|") do
+    (
+        local i = findString f ":"
+        if i != undefined and i > 1 do PutDictValue d (substring f 1 (i - 1)) (substring f (i + 1) -1)
+    )
+    d
+)
+fn MT_SaStr d k def = (if HasDictValue d k then GetDictValue d k else def)
+fn MT_SaInt d k def =
+(
+    local v = (MT_SaStr d k "") as integer
+    if v == undefined then def else v
+)
+fn MT_SaLen d k def = MT_DecodeLen (MT_SaStr d k "") def
+fn MT_SaOn d k = ((MT_SaInt d k 0) == 1)
+
+-- "genel~katman~..." -> #(genel sözlük, #(katman sözlükleri))
+fn MT_SaParse def =
+(
+    local recs = filterString def "~"
+    local g = if recs.count > 0 then MT_SaRec recs[1] else Dictionary #string
+    local lys = #()
+    for i = 2 to recs.count do append lys (MT_SaRec recs[i])
+    #(g, lys)
+)
+
+-- Tanımdaki obje (handle, bulunamazsa ad ile)
+fn MT_SaNode d k =
+(
+    local h = MT_SaInt d k 0
+    local n = if h > 0 then maxOps.getNodeByHandle h else undefined
+    if n == undefined or not (isValidNode n) do
+    (
+        local nm = MT_SaStr d (k + "N") ""
+        n = if nm != "" then getNodeByName nm else undefined
+    )
+    if n != undefined and isValidNode n then n else undefined
+)
+
+fn MT_SaNext i n = (if i < n then i + 1 else 1)
+fn MT_SaRev a =
+(
+    local r = #()
+    for i = a.count to 1 by -1 do append r a[i]
+    r
+)
+
+-- Çakışan ardışık noktaları atar; #(noktalar, düğüm bayrakları, kapalı)
+fn MT_SaDedupe pts knot closedS =
+(
+    local p2 = #(), k2 = #()
+    for i = 1 to pts.count do
+    (
+        if p2.count == 0 or (distance pts[i] p2[p2.count]) > 1e-4 then (append p2 pts[i]; append k2 knot[i])
+        else if knot[i] do k2[k2.count] = true
+    )
+    if closedS and p2.count > 2 and (distance p2[1] p2[p2.count]) <= 1e-4 do (deleteItem p2 p2.count; deleteItem k2 k2.count)
+    #(p2, k2, closedS)
+)
+
+-- Spline'ın çoklu çizgisi (dünya koordinatları). Eğri segmentler detail parçaya bölünür, düz olanlar bölünmez.
+fn MT_SaSplinePts shp si detail =
+(
+    local pts = #(), knot = #()
+    local closedS = isClosed shp si
+    local nk = numKnots shp si
+    local nseg = numSegments shp si
+    for sg = 1 to nseg do
+    (
+        local k2 = if sg == nk then 1 else sg + 1
+        local p0 = getKnotPoint shp si sg
+        local p1 = getKnotPoint shp si k2
+        local steps = 1
+        if detail > 1 do
+        (
+            local ch = p1 - p0
+            local cl = length ch
+            local dev = 0.0
+            for tt in #(0.25, 0.5, 0.75) do
+            (
+                local q = interpBezier3D shp si sg tt
+                local u = if cl > 1e-6 then (dot (q - p0) ch) / (cl * cl) else 0.0
+                dev = amax dev (distance q (p0 + ch * u))
+            )
+            if dev > (amax cl 1e-3) * 0.002 do steps = detail
+        )
+        if sg == 1 do (append pts p0; append knot true)
+        for j = 1 to steps - 1 do (append pts (interpBezier3D shp si sg (j as float / steps)); append knot false)
+        if not (closedS and sg == nseg) do (append pts p1; append knot true)
+    )
+    MT_SaDedupe pts knot closedS
+)
+
+-- Kümülatif uzunluk: s[i] = i. noktanın mesafesi; son eleman toplam (kapalıda başa dönüş dahil)
+fn MT_SaCum pts closedS =
+(
+    local n = pts.count
+    local m = if closedS then n else n - 1
+    local s = #(0.0)
+    for i = 1 to m do append s (s[i] + distance pts[i] pts[MT_SaNext i n])
+    s
+)
+fn MT_SaFlat v =
+(
+    local f = [v.x, v.y, 0.0]
+    if (length f) < 1e-6 then [1.0, 0.0, 0.0] else normalize f
+)
+fn MT_SaSegDir pts k = normalize (pts[MT_SaNext k pts.count] - pts[k])
+fn MT_SaInSeg i n closedS = (if i > 1 then i - 1 else if closedS then n else 0)
+fn MT_SaOutSeg i n closedS = (if closedS or i < n then i else 0)
+fn MT_SaTurn a b = (acos (amin 1.0 (amax -1.0 (dot a b))))
+
+-- Köşe mesafeleri: yön değişimi cAng dereceden büyük olan düğümler (eğim değişimi de köşedir: merdiven başı / sahanlık)
+fn MT_SaCorners pts knot closedS s cAng =
+(
+    local n = pts.count, res = #()
+    for i = 1 to n where knot[i] do
+    (
+        local a = MT_SaInSeg i n closedS, b = MT_SaOutSeg i n closedS
+        if a > 0 and b > 0 and (MT_SaTurn (MT_SaSegDir pts a) (MT_SaSegDir pts b)) > cAng do append res s[i]
+    )
+    res
+)
+
+fn MT_SaWrap d tot = (if tot <= 0 then d else (local x = mod d tot; if x < 0 then x + tot else x))
+
+-- Mesafeleri sıralar, 1e-3'ten yakın olanları birleştirir (kapalıda tot ~ 0)
+fn MT_SaSortU arr tot closedS =
+(
+    local a = #()
+    for d in arr do append a (if closedS then MT_SaWrap d tot else d)
+    sort a
+    local r = #()
+    for d in a do if r.count == 0 or (d - r[r.count]) > 1e-3 do append r d
+    if closedS and r.count > 1 and (r[1] + tot - r[r.count]) <= 1e-3 do deleteItem r r.count
+    r
+)
+
+-- Yol üzerinde d mesafesi: #(nokta, segment, düğüm indeksi (0 = segment içi))
+fn MT_SaAt pts s closedS d =
+(
+    local n = pts.count
+    local tot = s[s.count]
+    if closedS do d = MT_SaWrap d tot
+    d = amax 0.0 (amin tot d)
+    local m = s.count - 1
+    local k = 1
+    while k < m and s[k + 1] < d do k += 1
+    local sl = s[k + 1] - s[k]
+    local f = if sl > 1e-9 then (d - s[k]) / sl else 0.0
+    local p = pts[k] + (pts[MT_SaNext k n] - pts[k]) * f
+    local vi = 0
+    if (d - s[k]) < 1e-4 then vi = k
+    else if (s[k + 1] - d) < 1e-4 do vi = MT_SaNext k n
+    #(p, k, vi)
+)
+
+-- Düğümde yatay sağ vektör (açıortaya dik), gönye ölçeğiyle: ofset raylar ve dikmeler köşede aynı hizada kalır
+fn MT_SaRightAt pts closedS dIn dOut =
+(
+    local fIn = MT_SaFlat dIn, fOut = MT_SaFlat dOut
+    local hx = fIn + fOut
+    hx = if (length hx) < 1e-4 then fOut else normalize hx
+    local rgt = cross hx [0.0, 0.0, 1.0]
+    #(hx, rgt * (1.0 / (amax 0.25 (dot rgt (cross fIn [0.0, 0.0, 1.0])))))
+)
+
+fn MT_SaVertRight pts closedS i =
+(
+    local n = pts.count
+    local a = MT_SaInSeg i n closedS, b = MT_SaOutSeg i n closedS
+    local dIn = MT_SaSegDir pts (if a > 0 then a else b)
+    local dOut = MT_SaSegDir pts (if b > 0 then b else a)
+    (MT_SaRightAt pts closedS dIn dOut)[2]
+)
+
+-- Dikme çerçevesi: X yol yönü (köşede açıortay), Z yukarı (Upright) ya da eğime dik (Follow slope).
+-- Dönüş #(matrix3 (konum = yol noktası), sağ vektör * gönye ölçeği)
+fn MT_SaFrame pts s closedS d follow =
+(
+    local loc = MT_SaAt pts s closedS d
+    local n = pts.count
+    local p = loc[1], k = loc[2], vi = loc[3]
+    local dIn = MT_SaSegDir pts k, dOut = dIn
+    if vi > 0 do
+    (
+        local a = MT_SaInSeg vi n closedS, b = MT_SaOutSeg vi n closedS
+        if a > 0 do dIn = MT_SaSegDir pts a
+        dOut = if b > 0 then MT_SaSegDir pts b else dIn
+    )
+    local hr = MT_SaRightAt pts closedS dIn dOut
+    local hx = hr[1]
+    local zUp = [0.0, 0.0, 1.0]
+    local tm
+    if follow then
+    (
+        local x3 = dIn + dOut
+        x3 = if (length x3) < 1e-4 then dOut else normalize x3
+        local zz = zUp - x3 * (dot zUp x3)
+        zz = if (length zz) < 1e-4 then [0.0, 1.0, 0.0] else normalize zz
+        tm = matrix3 x3 (cross zz x3) zz p
+    )
+    else tm = matrix3 hx (cross zUp hx) zUp p
+    #(tm, hr[2])
+)
+
+-- ----- Yüzey: ışınla aşağıdaki ilk yüzey -----
+fn MT_SaHitZ p surf excl =
+(
+    local r = ray p [0.0, 0.0, -1.0]
+    local best = undefined
+    if surf != undefined then
+    (
+        local h = intersectRay surf r
+        if h != undefined do best = h.pos.z
+    )
+    else
+    (
+        local hits = intersectRayScene r
+        for h in hits where (findItem excl h[1]) == 0 and not h[1].isHidden do
+            if best == undefined or h[2].pos.z > best do best = h[2].pos.z
+    )
+    best
+)
+
+fn MT_SaTopZ surf =
+(
+    local z = -1e30
+    if surf != undefined then z = surf.max.z
+    else for o in geometry where not o.isHidden do z = amax z o.max.z
+    if z < -1e29 do z = 0.0
+    z + 10.0
+)
+
+-- Neredeyse doğrusal ara noktaları atar (eps sapma)
+fn MT_SaSimplify ps eps =
+(
+    local n = ps.count
+    if n < 3 do return ps
+    local r = #(ps[1])
+    local a = 1
+    local j = 3
+    while j <= n do
+    (
+        local ok = true
+        local ch = ps[j] - ps[a]
+        local cl = length ch
+        local k = a + 1
+        while ok and k < j do
+        (
+            local u = if cl > 1e-9 then (dot (ps[k] - ps[a]) ch) / (cl * cl) else 0.0
+            if (distance ps[k] (ps[a] + ch * u)) > eps do ok = false
+            k += 1
+        )
+        if not ok do (append r ps[j - 1]; a = j - 1)
+        j += 1
+    )
+    append r ps[n]
+    r
+)
+
+-- Basamak yumuşatma: noktalardan, aradaki hiçbir noktanın üstünde kalmayan ve altındaki boşluğu tol'u aşmayan en uzun
+-- kirişlerle üst zarf (merdivende basamak burunlarından geçen çizgi; sahanlıkta boşluk sınırı yüzünden zemine iner).
+fn MT_SaStepSmooth ps ss tol =
+(
+    local n = ps.count
+    local keep = #(ps[1])
+    local look = MT_DecodeLen "6m" 600.0
+    local i = 1
+    while i < n do
+    (
+        local best = i + 1
+        local maxS = -1e30, minU = 1e30
+        local j = i + 1
+        local stop = false
+        while j <= n and not stop do
+        (
+            local dx = ss[j] - ss[i]
+            if dx > look then stop = true
+            else if dx > 1e-6 do
+            (
+                local sl = (ps[j].z - ps[i].z) / dx
+                if sl >= maxS - 1e-6 and sl <= minU + 1e-6 do best = j
+                maxS = amax maxS sl
+                minU = amin minU ((tol + ps[j].z - ps[i].z) / dx)
+                if maxS > minU + 1e-6 do stop = true
+            )
+            j += 1
+        )
+        append keep ps[best]
+        i = best
+    )
+    keep
+)
+
+-- Yolu alttaki yüzeye indirir: #(noktalar, düğüm bayrakları (hepsi düğüm: köşe açıyla belirlenir))
+fn MT_SaProject pts closedS surf excl tol =
+(
+    local s = MT_SaCum pts closedS
+    local tot = s[s.count]
+    local stp = amax (tot / 1500.0) (MT_DecodeLen "4cm" 4.0)
+    local nS = amax 2 ((tot / stp) as integer + 1)
+    local topZ = MT_SaTopZ surf
+    local dl = #()
+    for d in s do append dl d
+    for j = 0 to nS do append dl (tot * j / nS)
+    dl = MT_SaSortU dl tot closedS
+    local ps = #(), ss = #()
+    for d in dl do
+    (
+        local p = copy (MT_SaAt pts s closedS d)[1]
+        local hz = MT_SaHitZ [p.x, p.y, topZ] surf excl
+        if hz != undefined do p.z = hz
+        append ps p
+        append ss d
+    )
+    if tol > 0 and ps.count > 2 do ps = MT_SaStepSmooth ps ss tol
+    ps = MT_SaSimplify ps (MT_DecodeLen "0.2cm" 0.2)
+    local kn = #()
+    for p in ps do append kn true
+    MT_SaDedupe ps kn closedS
+)
+
+-- ----- Profiller (2B, x = sağ, y = yukarı, saat yönünün tersine) -----
+fn MT_SaArea2 pts =
+(
+    local a = 0.0
+    for i = 1 to pts.count do
+    (
+        local q = pts[MT_SaNext i pts.count]
+        a += pts[i].x * q.y - q.x * pts[i].y
+    )
+    a * 0.5
+)
+fn MT_SaProfRect w d = #([-w * 0.5, -d * 0.5], [w * 0.5, -d * 0.5], [w * 0.5, d * 0.5], [-w * 0.5, d * 0.5])
+fn MT_SaProfRound r sides =
+(
+    local res = #()
+    for i = 0 to sides - 1 do
+    (
+        local a = 360.0 * i / sides + 180.0 / sides
+        append res [r * (cos a), r * (sin a)]
+    )
+    res
+)
+fn MT_SaProfShape shp detail =
+(
+    local cp = copy shp
+    convertToSplineShape cp
+    local inv = inverse shp.transform
+    local res = #()
+    if (numSplines cp) > 0 do
+    (
+        local sp = MT_SaSplinePts cp 1 (amax detail 4)
+        for p in sp[1] do
+        (
+            local q = p * inv
+            append res [q.x, q.y]
+        )
+    )
+    delete cp
+    if (MT_SaArea2 res) < 0 do res = MT_SaRev res
+    res
+)
+
+-- Kulak kırpma (CCW 2B çokgen) -> #([i, j, k] ...); içbükey özel profillerin uç kapakları için
+fn MT_SaInTri p a b c =
+(
+    local d1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+    local d2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x)
+    local d3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x)
+    d1 >= 0 and d2 >= 0 and d3 >= 0
+)
+fn MT_SaIsEar pts idx i =
+(
+    local nn = idx.count
+    local ia = idx[if i == 1 then nn else i - 1], ib = idx[i], ic = idx[if i == nn then 1 else i + 1]
+    local a = pts[ia], b = pts[ib], c = pts[ic]
+    local ok = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) > 1e-12
+    local j = 1
+    while ok and j <= nn do
+    (
+        local jj = idx[j]
+        if jj != ia and jj != ib and jj != ic and (MT_SaInTri pts[jj] a b c) do ok = false
+        j += 1
+    )
+    ok
+)
+fn MT_SaEarClip pts =
+(
+    local idx = #()
+    for q = 1 to pts.count do append idx q
+    local tris = #()
+    while idx.count > 3 do
+    (
+        local nn = idx.count
+        local i = 1
+        while i <= nn and not (MT_SaIsEar pts idx i) do i += 1
+        if i > nn do i = 1      -- dejenere profil: zorla kes
+        append tris [idx[if i == 1 then nn else i - 1], idx[i], idx[if i == nn then 1 else i + 1]]
+        deleteItem idx i
+    )
+    if idx.count == 3 do append tris [idx[1], idx[2], idx[3]]
+    tris
+)
+
+fn MT_SaAdj a b np = (local dd = abs (a - b); dd == 1 or dd == np - 1)
+fn MT_SaCapHide tr np =
+(
+    local hm = 0
+    if not (MT_SaAdj tr[1] tr[2] np) do hm += 1
+    if not (MT_SaAdj tr[2] tr[3] np) do hm += 2
+    if not (MT_SaAdj tr[3] tr[1] np) do hm += 4
+    hm
+)
+fn MT_SaCapHideRev hm = ((bit.and hm 4) + (if (bit.and hm 1) != 0 then 2 else 0) + (if (bit.and hm 2) != 0 then 1 else 0))
+
+-- Profil kenar grubu -> smoothing bit (komşu keskin kenarlar ayrı bit; yol köşesinden sonra parity ile ayrı set)
+fn MT_SaSideBit g gTot par =
+(
+    local ix = if (mod gTot 2) == 1 and gTot > 1 and g == gTot - 1 then 2 else ((mod g 2) as integer)
+    bit.shift 1 (ix + 3 * par)
+)
+
+-- Profili rp çoklu çizgisi boyunca süpürür, acc'ye ekler (köşelerde gönye, açık uçlarda kapak).
+-- acc = #(köşeler, yüzler, mat ID, smoothing, tvert, tvface, gizli kenar maskesi). UV: 1 birim = 1 m.
+fn MT_SaSweep acc rp closedS prof matId cAng uvU =
+(
+    local n = rp.count, np = prof.count
+    if n < 2 or np < 3 do return 0
+    local m = if closedS then n else n - 1
+    local dirs = #(), ups = #(), sds = #()
+    for k = 1 to m do
+    (
+        local dd = normalize (rp[MT_SaNext k n] - rp[k])
+        local uu = [0.0, 0.0, 1.0] - dd * dd.z
+        uu = if (length uu) < 1e-4 then [0.0, 1.0, 0.0] else normalize uu
+        append dirs dd
+        append ups uu
+        append sds (cross dd uu)
+    )
+    local vs = acc[1], fs = acc[2], ids = acc[3], sgs = acc[4], tvs = acc[5], tfs = acc[6], hid = acc[7]
+    local v0 = vs.count
+    for i = 1 to n do
+    (
+        local a = MT_SaInSeg i n closedS, b = MT_SaOutSeg i n closedS
+        local fa = if a > 0 then a else b
+        local useMiter = a > 0 and b > 0 and (dot dirs[a] dirs[b]) > -0.95
+        local mn = if useMiter then normalize (dirs[a] + dirs[b]) else dirs[fa]
+        local den = dot dirs[fa] mn
+        for j = 1 to np do
+        (
+            local pt = rp[i] + sds[fa] * prof[j].x + ups[fa] * prof[j].y
+            if useMiter and (abs den) > 1e-4 do pt += dirs[fa] * ((dot (rp[i] - pt) mn) / den)
+            append vs pt
+        )
+    )
+    -- profilin keskin köşeleri (> 40°) kenar gruplarını ayırır
+    local sharp = #()
+    for j = 1 to np do
+    (
+        local e1 = prof[j] - prof[if j == 1 then np else j - 1]
+        local e2 = prof[MT_SaNext j np] - prof[j]
+        local l1 = length e1, l2 = length e2
+        local c = if l1 > 1e-9 and l2 > 1e-9 then (e1.x * e2.x + e1.y * e2.y) / (l1 * l2) else 1.0
+        append sharp (c < 0.766)
+    )
+    local eg = #(), gc = 0
+    for j = 1 to np do
+    (
+        if j > 1 and sharp[j] do gc += 1
+        append eg gc
+    )
+    if not sharp[1] and gc > 0 do for j = 1 to np where eg[j] == gc do eg[j] = 0
+    local gTot = if sharp[1] then gc + 1 else (amax 1 gc)
+    -- UV halkaları (np + 1: dikiş); kapalı yolda son halka = ilk halkanın kopyası (v = toplam)
+    local per = #(0.0)
+    for j = 1 to np do append per (per[j] + distance prof[j] prof[MT_SaNext j np])
+    local t0 = tvs.count
+    local sv = 0.0
+    local nRing = if closedS then n + 1 else n
+    for i = 1 to nRing do
+    (
+        if i > 1 do sv += distance rp[i - 1] rp[if i > n then 1 else i]
+        for j = 1 to np + 1 do append tvs [per[j] * uvU, sv * uvU, 0.0]
+    )
+    local par = 0
+    for k = 1 to m do
+    (
+        if k > 1 and (MT_SaTurn dirs[k - 1] dirs[k]) > cAng do par = 1 - par
+        local kn = MT_SaNext k n
+        local ra = v0 + (k - 1) * np, rb = v0 + (kn - 1) * np
+        local ta = t0 + (k - 1) * (np + 1), tb = t0 + k * (np + 1)
+        for j = 1 to np do
+        (
+            local jn = MT_SaNext j np
+            local va = ra + j, vb = ra + jn, vc = rb + jn, vd = rb + j
+            local sg = MT_SaSideBit eg[j] gTot par
+            append fs [va, vd, vc]
+            append tfs [ta + j, tb + j, tb + j + 1]
+            append fs [vc, vb, va]
+            append tfs [tb + j + 1, ta + j + 1, ta + j]
+            append ids matId; append ids matId
+            append sgs sg; append sgs sg
+            append hid 4; append hid 4
+        )
+    )
+    if not closedS do
+    (
+        local tris = MT_SaEarClip prof
+        local ct = tvs.count
+        for j = 1 to np do append tvs [prof[j].x * uvU, prof[j].y * uvU, 0.0]
+        local rl = v0 + (n - 1) * np
+        for tr in tris do
+        (
+            local hm = MT_SaCapHide tr np
+            append fs [v0 + tr[1], v0 + tr[2], v0 + tr[3]]
+            append tfs [ct + tr[1], ct + tr[2], ct + tr[3]]
+            append ids matId; append sgs 0; append hid hm
+            append fs [rl + tr[3], rl + tr[2], rl + tr[1]]
+            append tfs [ct + tr[3], ct + tr[2], ct + tr[1]]
+            append ids matId; append sgs 0; append hid (MT_SaCapHideRev hm)
+        )
+    )
+    m
+)
+
+-- acc dizilerinden geçici mesh node (birim dönüşüm)
+fn MT_SaAccNode acc =
+(
+    local fs = acc[2]
+    local nd = mesh vertices:acc[1] faces:fs materialIDs:acc[3]
+    setNumTVerts nd acc[5].count
+    for i = 1 to acc[5].count do setTVert nd i acc[5][i]
+    buildTVFaces nd
+    for f = 1 to fs.count do
+    (
+        setTVFace nd f acc[6][f]
+        setFaceSmoothGroup nd f acc[4][f]
+        local hm = acc[7][f]
+        if (bit.and hm 1) != 0 do setEdgeVis nd f 1 false
+        if (bit.and hm 2) != 0 do setEdgeVis nd f 2 false
+        if (bit.and hm 4) != 0 do setEdgeVis nd f 3 false
+    )
+    update nd
+    nd
+)
+
+fn MT_SaTmpNode = (mesh vertices:#([0, 0, 0], [1, 0, 0], [0, 1, 0]) faces:#([1, 2, 3]))
+
+-- Açık yolu baştan ts, sondan te kadar kısaltır
+fn MT_SaTrim pts ts te =
+(
+    local s = MT_SaCum pts false
+    local tot = s[s.count]
+    local a = ts, b = tot - te
+    if b - a < 1e-3 do return #()
+    local res = #((MT_SaAt pts s false a)[1])
+    for i = 1 to pts.count where s[i] > a + 1e-4 and s[i] < b - 1e-4 do append res pts[i]
+    append res ((MT_SaAt pts s false b)[1])
+    res
+)
+
+-- Rail katmanı (bir spline için); profil yoksa 0
+fn MT_SaRail acc ly pts closedS cAng uvU detail =
+(
+    local hh = MT_SaLen ly "saH" 0.0, so = MT_SaLen ly "saOff" 0.0
+    local ts = MT_SaLen ly "saTs" 0.0, te = MT_SaLen ly "saTe" 0.0
+    local tp = pts
+    if not closedS and (ts > 0 or te > 0) do tp = MT_SaTrim pts ts te
+    if tp.count < 2 do return 0
+    local opts = #()
+    for i = 1 to tp.count do append opts (tp[i] + (MT_SaVertRight tp closedS i) * so + [0.0, 0.0, hh])
+    local pk = MT_SaInt ly "saProf" 1
+    local prof = #()
+    if pk == 2 then prof = MT_SaProfRound ((MT_SaLen ly "saRW" 5.0) * 0.5) (amax 3 (MT_SaInt ly "saSides" 12))
+    else if pk == 3 then
+    (
+        local sh = MT_SaNode ly "saShp"
+        if sh != undefined and superClassOf sh == Shape do prof = MT_SaProfShape sh detail
+    )
+    else prof = MT_SaProfRect (MT_SaLen ly "saRW" 5.0) (MT_SaLen ly "saRD" 5.0)
+    if prof.count < 3 do return 0
+    MT_SaSweep acc opts closedS prof (amax 1 (MT_SaInt ly "saId" 1)) cAng uvU
+)
+
+fn MT_SaDefMesh shapeType w d hgt =
+(
+    local o = if shapeType == 2 then createInstance Cylinder radius:(w * 0.5) height:hgt sides:16 heightsegs:1 capsegs:1 mapcoords:true \
+              else createInstance Box width:w length:d height:hgt mapcoords:true
+    copy o.mesh
+)
+
+-- Posts şablonu: #(mesh, kaynak node (undefined = varsayılan parça, mesh yerel), yerel z aralığı, yerel z min)
+fn MT_SaTemplate ly key =
+(
+    local nd = MT_SaNode ly key
+    local mid = MT_SaInt ly "saId" 1
+    local m = undefined, zr = 0.0, zmin = 0.0
+    if nd != undefined and superClassOf nd == GeometryClass then
+    (
+        m = snapshotAsMesh nd
+        local bb = nodeGetBoundingBox nd nd.transform
+        zr = bb[2].z - bb[1].z
+        zmin = bb[1].z
+    )
+    else if key == "saObj" do
+    (
+        nd = undefined
+        zr = amax 1e-3 (MT_SaLen ly "saLen" 100.0)
+        m = MT_SaDefMesh (MT_SaInt ly "saDef" 1) (amax 1e-3 (MT_SaLen ly "saPW" 5.0)) (amax 1e-3 (MT_SaLen ly "saPD" 5.0)) zr
+    )
+    if m == undefined then undefined
+    else
+    (
+        if mid > 0 do for f = 1 to m.numfaces do setFaceMatID m f mid
+        #(m, nd, zr, zmin)
+    )
+)
+
+-- Posts katmanı (bir spline için). placed: önceki Posts katmanlarının konumları (Fill bunların arasını doldurur).
+-- tp = #(ana şablon, aksan şablonu), cur = #(tmpN'deki şablon). Yerleştirilen parça sayısını döndürür.
+fn MT_SaPosts outM tmpN resN tp cur ly pts s closedS corners placed surf excl =
+(
+    local main = tp[1], accT = tp[2]
+    if main == undefined do return 0
+    local tot = s[s.count]
+    local hh = MT_SaLen ly "saH" 0.0, so = MT_SaLen ly "saOff" 0.0
+    local place = MT_SaInt ly "saPlace" 1
+    local sp = MT_SaLen ly "saSp" 100.0
+    local clr = MT_SaLen ly "saClr" 0.0
+    local even = MT_SaOn ly "saEven"
+    local follow = (MT_SaInt ly "saAlign" 1) == 2
+    local rotZ = MT_SaInt ly "saRot" 0
+    local fit = MT_SaOn ly "saFit"
+    local drop = MT_SaOn ly "saDrop"
+    local tgtLen = amax 1e-3 (MT_SaLen ly "saLen" 100.0)
+    local accN = MT_SaInt ly "saAccE" 0
+    local ds = #()
+    if (MT_SaOn ly "saEnds") and not closedS do (append ds 0.0; append ds tot)
+    if MT_SaOn ly "saCorn" do join ds corners
+    if (place == 1 or place == 2) and sp > 1e-4 do
+    (
+        local anc = #()
+        if not closedS do (append anc 0.0; append anc tot)
+        join anc corners
+        if place == 2 do join anc placed
+        anc = MT_SaSortU anc tot closedS
+        if anc.count == 0 do (anc = #(0.0); append ds 0.0)
+        local na = anc.count
+        local spans = if closedS then na else na - 1
+        for i = 1 to spans do
+        (
+            local a = anc[i]
+            local b = if i < na then anc[i + 1] else anc[1] + tot
+            local l = b - a
+            if l > 1e-4 do
+            (
+                if even then
+                (
+                    local kk = amax 1 ((l / sp + 0.5) as integer)
+                    for j = 1 to kk - 1 do
+                    (
+                        local d = a + l * j / kk
+                        if d - a >= clr - 1e-5 and b - d >= clr - 1e-5 do append ds d
+                    )
+                )
+                else
+                (
+                    local d = a + sp
+                    while d < b - 1e-4 do
+                    (
+                        if d - a >= clr - 1e-5 and b - d >= clr - 1e-5 do append ds d
+                        d += sp
+                    )
+                )
+            )
+        )
+    )
+    ds = MT_SaSortU ds tot closedS
+    join placed ds
+    local cnt = 0
+    for i = 1 to ds.count do
+    (
+        local t = if accT != undefined and accN >= 2 and (mod i accN) == 0 then accT else main
+        local fr = MT_SaFrame pts s closedS ds[i] follow
+        local ptm = fr[1]
+        local pos = ptm.row4 + fr[2] * so + [0.0, 0.0, hh]
+        local topZ = pos.z + tgtLen
+        if drop do
+        (
+            local hz = MT_SaHitZ [pos.x, pos.y, ptm.row4.z + 1.0] surf excl
+            if hz != undefined do pos.z = hz
+        )
+        local sz = 1.0
+        if (fit or t[2] == undefined) and t[3] > 1e-6 do
+            sz = (amax 1e-3 (if drop then topZ - pos.z else tgtLen)) / t[3]
+        ptm.row4 = pos
+        ptm = (rotateZMatrix rotZ) * ptm
+        local ltm = (scaleMatrix [1.0, 1.0, sz]) * (transMatrix [0.0, 0.0, -t[4] * sz])
+        if cur[1] != t do (tmpN.mesh = t[1]; cur[1] = t)
+        tmpN.transform = (if t[2] != undefined then inverse t[2].transform else matrix3 1) * ltm * ptm
+        meshop.attach outM tmpN.mesh targetNode:resN sourceNode:tmpN deleteSourceNode:false
+        cnt += 1
+    )
+    cnt
+)
+
+-- Bir yol için bütün katmanlar -> #(sonuç node (geçici ad), parça sayısı) ya da undefined (boş)
+fn MT_SaBuild pathNode def =
+(
+    local pr = MT_SaParse def
+    local g = pr[1], lys = pr[2]
+    local detail = amax 1 (MT_SaInt g "saDetail" 8)
+    local cAng = amax 1 (MT_SaInt g "saCAng" 10)
+    local proj = MT_SaOn g "saProj"
+    local stepTol = MT_SaLen g "saStep" 0.0
+    local surf = MT_SaNode g "saSurf"
+    local uvU = 1.0 / (MT_DecodeLen "1m" 100.0)
+    -- yüzey ışınında yok sayılanlar: yol, eski sonuçlar, parça kaynakları, geçici node'lar
+    local excl = #(pathNode)
+    join excl (MT_Linked "MT_ArraySrc" pathNode.inode.handle)
+    for ly in lys do
+        for k in #("saObj", "saAcc", "saShp") do
+        (
+            local nd = MT_SaNode ly k
+            if nd != undefined do append excl nd
+        )
+    local tmpN = MT_SaTmpNode(), resN = MT_SaTmpNode()
+    resN.transform = transMatrix pathNode.pos
+    append excl tmpN
+    append excl resN
+    local tpls = #()
+    for ly in lys do
+        append tpls (if (MT_SaStr ly "t" "") == "post" then #(MT_SaTemplate ly "saObj", MT_SaTemplate ly "saAcc") else undefined)
+    local cp = copy pathNode
+    convertToSplineShape cp
+    local outM = TriMesh()
+    local railAcc = #(#(), #(), #(), #(), #(), #(), #())
+    local cur = #(undefined)
+    local nParts = 0
+    for si = 1 to (numSplines cp) do
+    (
+        local sp = MT_SaSplinePts cp si detail
+        local pts = sp[1], knot = sp[2], closedS = sp[3]
+        if proj and pts.count >= 2 do
+        (
+            local pj = MT_SaProject pts closedS surf excl stepTol
+            pts = pj[1]
+            knot = pj[2]
+        )
+        if pts.count >= 2 do
+        (
+            local s = MT_SaCum pts closedS
+            local corners = MT_SaCorners pts knot closedS s cAng
+            local placed = #()
+            for li = 1 to lys.count where (MT_SaOn lys[li] "saOn") do
+            (
+                if (MT_SaStr lys[li] "t" "") == "rail" then MT_SaRail railAcc lys[li] pts closedS cAng uvU detail
+                else if tpls[li] != undefined do
+                    nParts += MT_SaPosts outM tmpN resN tpls[li] cur lys[li] pts s closedS corners placed surf excl
+            )
+        )
+    )
+    delete cp
+    if railAcc[2].count > 0 do
+    (
+        local rn = MT_SaAccNode railAcc
+        meshop.attach outM rn.mesh targetNode:resN sourceNode:rn deleteSourceNode:false
+        delete rn
+    )
+    delete tmpN
+    if outM.numfaces == 0 then (delete resN; undefined)
+    else
+    (
+        resN.mesh = outM
+        #(resN, nParts)
+    )
+)
+
+fn MT_SaResults h = (for o in objects where (getUserProp o "MT_ArraySrc") == h collect o)
+fn MT_SaIsPath o = (o != undefined and isValidNode o and superClassOf o == Shape)
+fn MT_SaDefStr = (if MT_UIAlive() then (try (MT_UI.SaDef()) catch "") else "")
+
+-- Yolun sonucunu (yeniden) üretir. Eski sonuç Editable Mesh (modifier'sız) ise yerinde güncellenir; değilse yenisi
+-- adını, materyalini, rengini ve layer'ını alır. Dönüş #(sonuç, parça sayısı) ya da undefined
+fn MT_SaRun pathNode def =
+(
+    local b = MT_SaBuild pathNode def
+    local old = MT_SaResults pathNode.inode.handle
+    if b == undefined then (delete old; undefined)
+    else
+    (
+        local nn = b[1]
+        local r = undefined
+        if old.count > 0 and classOf old[1] == Editable_mesh and old[1].modifiers.count == 0 then
+        (
+            r = old[1]
+            r.transform = nn.transform
+            r.mesh = nn.mesh
+            delete nn
+            for k = 2 to old.count do delete old[k]
+        )
+        else
+        (
+            r = nn
+            if old.count > 0 then
+            (
+                r.name = old[1].name
+                r.wirecolor = old[1].wirecolor
+                r.material = old[1].material
+                try (old[1].layer.addNode r) catch()
+            )
+            else
+            (
+                r.name = uniqueName (pathNode.name + "_Array")
+                r.wirecolor = color 150 160 175
+            )
+            delete old
+        )
+        setUserProp r "MT_ArraySrc" pathNode.inode.handle
+        setUserProp r "MT_ArrayDef" def
+        update r
+        #(r, b[2])
+    )
+)
+
+-- Hedef yollar: seçili spline'lar; seçili sonuç -> kendi yolu
+fn MT_SaTargets =
+(
+    local res = #()
+    for o in selection do
+    (
+        local h = getUserProp o "MT_ArraySrc"
+        local pn = if h != undefined then maxOps.getNodeByHandle h else o
+        if MT_SaIsPath pn do appendIfUnique res pn
+    )
+    res
+)
+
+fn MT_SaGenerate =
+(
+    local def = MT_SaDefStr()
+    local tg = MT_SaTargets()
+    if MT_LiveRun do tg = for p in tg where (MT_SaResults p.inode.handle).count > 0 collect p
+    if def == "" then MaxTools_Status "Spline Array  ·  Panel not available." type:#warn
+    else if tg.count == 0 and MT_LiveRun then MaxTools_Status "Spline Array  ·  Live update: select a generated array (or its path)." type:#info
+    else if tg.count == 0 then MaxTools_Status "Spline Array  ·  Select a spline (the path) first." type:#warn
+    else if (filterString def "~").count < 2 then MaxTools_Status "Spline Array  ·  Add a layer first (or press Railing Preset)." type:#warn
+    else
+    (
+        MaxTools_Status (if MT_LiveRun then "Spline Array  ·  Live update..." else "Spline Array  ·  Generating...") type:#busy
+        local made = #(), nParts = 0
+        undo "Spline Array" on
+        (
+            for p in tg do
+            (
+                local r = MT_SaRun p def
+                if r != undefined do (append made r[1]; nParts += r[2])
+            )
+            if made.count > 0 and not MT_LiveRun do select made
+        )
+        MT_SaWatch()
+        redrawViews()
+        if made.count == 0 then MaxTools_Status "Spline Array  ·  Nothing was generated: check the layers (a Shape profile must be picked)." type:#warn
+        else MaxTools_Status ("Spline Array  ·  " + made.count as string + " array(s), " + nParts as string + " part(s) placed.") type:#ok
+    )
+)
+
+-- ----- Yol düzenlenince güncelle (Live açıkken; panel fare bırakılınca "saMovedLive" gönderir) -----
+fn MT_SaPathChanged obj =
+(
+    if isValidNode obj and MT_UIAlive() do
+    (
+        appendIfUnique MT_SaDirty obj
+        try (MT_UI.SaPathMoved()) catch()
+    )
+)
+
+fn MT_SaWatch =
+(
+    deleteAllChangeHandlers id:#MTSaPaths
+    local ps = #()
+    for o in objects do
+    (
+        local h = getUserProp o "MT_ArraySrc"
+        local pn = if h != undefined then maxOps.getNodeByHandle h else undefined
+        if MT_SaIsPath pn do appendIfUnique ps pn
+    )
+    if ps.count > 0 do
+    (
+        when geometry ps changes id:#MTSaPaths handleAt:#redrawViews obj do MT_SaPathChanged obj
+        when transform ps changes id:#MTSaPaths handleAt:#redrawViews obj do MT_SaPathChanged obj
+    )
+)
+
+-- Düzenlenen yolların sonuçları KENDİ kayıtlı tanımlarıyla (panelden değil) yerinde yeniden üretilir
+fn MT_SaRegenMoved =
+(
+    local ps = MT_SaDirty
+    MT_SaDirty = #()
+    local n = 0
+    undo off
+    (
+        for p in ps where isValidNode p do
+        (
+            local rs = MT_SaResults p.inode.handle
+            local def = if rs.count > 0 then getUserProp rs[1] "MT_ArrayDef" else undefined
+            if def != undefined do (MT_SaRun p (def as string); n += 1)
+        )
+    )
+    if n > 0 do
+    (
+        redrawViews()
+        MaxTools_Status ("Spline Array  ·  " + n as string + " array(s) updated to the edited path.") type:#ok
+    )
+)
+
+-- Seçili sonucun ayarlarını panele yükler
+fn MT_SaLoad =
+(
+    local src = undefined
+    for o in selection where src == undefined and (getUserProp o "MT_ArrayDef") != undefined do src = o
+    if src == undefined then MaxTools_Status "Spline Array  ·  Select an array made with Spline Array." type:#warn
+    else if MT_UIAlive() do
+    (
+        local n = MT_UI.SaApply ((getUserProp src "MT_ArrayDef") as string)
+        MaxTools_Status ("Spline Array  ·  Loaded " + n as string + " layer(s) from " + src.name + ". Changes now update it (Live).") type:#ok
+    )
+)
+
+fn MT_SaRelease =
+(
+    local n = 0
+    undo "Release Spline Array" on
+        for o in selection where (getUserProp o "MT_ArraySrc") != undefined do
+        (
+            deleteUserProp o "MT_ArraySrc"
+            n += 1
+        )
+    MT_SaWatch()
+    if n == 0 then MaxTools_Status "Spline Array  ·  Select generated arrays to release." type:#warn
+    else MaxTools_Status ("Spline Array  ·  " + n as string + " array(s) released: normal objects now, the path no longer changes them.") type:#ok
+)
+
+fn MT_SaGeoFilter o = (superClassOf o == GeometryClass)
+fn MT_SaShpFilter o = (superClassOf o == Shape)
+
+-- Viewport'tan obje seç: saObj / saAcc (parça), saShp (profil), saSurf (yüzey)
+fn MT_SaPick key =
+(
+    local isShp = key == "saShp"
+    local msg = if isShp then "Pick a profile shape (right-click to cancel)" else "Pick an object (right-click to cancel)"
+    MaxTools_Status ("Spline Array  ·  " + msg) type:#busy
+    local o = if isShp then pickObject message:msg filter:MT_SaShpFilter else pickObject message:msg filter:MT_SaGeoFilter
+    if isValidNode o and MT_UIAlive() then
+    (
+        MT_UI.SaSetObj key (o.inode.handle as string) o.name
+        MaxTools_Status ("Spline Array  ·  Picked " + o.name + ".") type:#ok
+    )
+    else MaxTools_Status "Spline Array  ·  Pick cancelled." type:#info
 )
 
 -- =========================================
@@ -5519,6 +6579,192 @@ fn MT_McMakeButton =
     )
 )
 
+-- ================= Unreal FBX Export =================
+-- Objeyi (pivotuna dokunmadan) pivotu 0,0,0'a gelecek şekilde taşır, FBX alır, eski yerine koyar.
+
+fn MT_UExIsCol n =
+(
+    local u = toUpper n.name
+    (matchPattern u pattern:"UCX_*") or (matchPattern u pattern:"UBX_*") or (matchPattern u pattern:"USP_*") or (matchPattern u pattern:"UCP_*")
+)
+
+fn MT_UExSafeName s =
+(
+    local r = ""
+    for i = 1 to s.count do r += (if (findString "\\/:*?\"<>|" s[i]) != undefined then "_" else s[i])
+    r
+)
+
+-- a, küme içindeki bir düğümün altında mı (ebeveyn zinciri)
+fn MT_UExUnder n nodes =
+(
+    local p = n.parent, found = false
+    while p != undefined and not found do (found = (findItem nodes p) > 0; p = p.parent)
+    found
+)
+
+-- c, adı UCX_<ad> / UCX_<ad>_NN olan collision mu
+fn MT_UExColNameOf c upName =
+(
+    local rest = substring (toUpper c.name) 5 -1
+    rest == upName or (matchPattern rest pattern:(upName + "_*"))
+)
+
+fn MT_UExAddCols n nodes res =
+(
+    for c in (MT_Linked "MT_ColSrc" n.handle) where (findItem res c) == 0 and (findItem nodes c) == 0 do append res c
+    local upName = toUpper n.name
+    for c in objects where (MT_UExIsCol c) and (findItem res c) == 0 and (findItem nodes c) == 0 and (MT_UExColNameOf c upName) do append res c
+)
+
+-- Düğümlere ait collision objeleri (MT_ColSrc bağı ya da UCX_<ad>_ adı)
+fn MT_UExCollisions nodes =
+(
+    local res = #()
+    for n in nodes where not (MT_UExIsCol n) do MT_UExAddCols n nodes res
+    res
+)
+
+fn MT_UExUnitOf t mains = join #(t) (for n in mains where n != t and (MT_UExUnder n #(t)) collect n)
+
+fn MT_UExCenter nodes =
+(
+    local bmin = [1e9, 1e9, 1e9], bmax = [-1e9, -1e9, -1e9]
+    for n in nodes do
+    (
+        bmin.x = amin bmin.x n.min.x; bmin.y = amin bmin.y n.min.y; bmin.z = amin bmin.z n.min.z
+        bmax.x = amax bmax.x n.max.x; bmax.y = amax bmax.y n.max.y; bmax.z = amax bmax.z n.max.z
+    )
+    [(bmin.x + bmax.x) / 2.0, (bmin.y + bmax.y) / 2.0, bmin.z]
+)
+
+fn MT_UExBrowse =
+(
+    local cur = MT_Text "uexDir"
+    local d = getSavePath caption:"Unreal FBX export folder" initialDir:(if cur != "" then cur else maxFilePath)
+    if d != undefined do
+    (
+        MT_UI.SetText "uexDir" d
+        setINISetting (MT_Ini()) "UnrealExport" "Folder" d
+    )
+)
+
+-- Bir FBX: nodes'u offs kadar taşı, dışa aktar, geri koy. Başarılıysa true.
+fn MT_UExExportOne nodes offs fpath =
+(
+    local tops = for n in nodes where not (MT_UExUnder n nodes) collect n
+    local saved = for n in tops collect n.transform
+    local ok = false
+    with undo off with animate off
+    (
+        for n in tops do (local t = n.transform; t.row4 += offs; n.transform = t)
+        try
+        (
+            clearSelection()
+            select nodes
+            ok = exportFile fpath #noPrompt selectedOnly:true using:FBXEXP
+        )
+        catch (MT_DiagWrite ("UnrealExport: " + (getCurrentException())))
+        -- ne olursa olsun eski yerine
+        for i = tops.count to 1 by -1 do if isValidNode tops[i] do tops[i].transform = saved[i]
+    )
+    ok == true
+)
+
+-- fileName boşsa obje adları; doluysa tek dosyada o ad, obje başına Ad_1, Ad_2...
+fn MT_UnrealExport oneFile withCol dir fileName:"" =
+(
+    fileName = trimRight (trimLeft fileName) " "
+    if matchPattern fileName pattern:"*.fbx" do fileName = substring fileName 1 (fileName.count - 4)
+    fileName = MT_UExSafeName fileName
+    local selNodes = selection as array
+    if selNodes.count == 0 then (MaxTools_Status "Unreal Export  ·  Select the objects to export." type:#warn; return false)
+
+    -- Seçili collision objesi → kaynağı dışa aktarılır (collision zaten onunla gider)
+    local mains = for n in selNodes where not (MT_UExIsCol n) collect n
+    for n in selNodes where (MT_UExIsCol n) do
+    (
+        local h = getUserProp n "MT_ColSrc"
+        local src = if h != undefined then maxOps.getNodeByHandle h else undefined
+        if src != undefined and (findItem mains src) == 0 then append mains src
+        else if src == undefined and not withCol do append mains n
+    )
+    if mains.count == 0 then (MaxTools_Status "Unreal Export  ·  Nothing to export." type:#warn; return false)
+
+    -- Klasör: panel > sahnenin klasörü > sor
+    dir = trimRight (trimLeft dir) "\\/ "
+    if dir == "" do dir = trimRight maxFilePath "\\"
+    if dir == "" do
+    (
+        local d = getSavePath caption:"Unreal FBX export folder"
+        if d == undefined then (MaxTools_Status "Unreal Export  ·  Cancelled." type:#warn; return false)
+        dir = d
+        MT_UI.SetText "uexDir" d
+    )
+    if not (doesFileExist dir) do makeDir dir all:true
+    if not (doesFileExist dir) then (MaxTools_Status ("Unreal Export  ·  Folder not found: " + dir) type:#error; return false)
+    setINISetting (MT_Ini()) "UnrealExport" "Folder" dir
+
+    -- Birimler: üst düğüm + seçili alt düğümleri (gruplar, hiyerarşi bütün kalır)
+    local tops = for n in mains where not (MT_UExUnder n mains) collect n
+    local units = for t in tops collect (MT_UExUnitOf t mains)
+    if withCol do for u in units do join u (MT_UExCollisions u)
+
+    -- FBX ayarları (Unreal için) — kullanıcının ayarları sonra geri yüklenir
+    pluginManager.loadClass FBXEXP
+    local fbxSet = #(#("Animation", false), #("Cameras", false), #("Lights", false), #("SmoothingGroups", true), \
+                     #("TangentSpaceExport", true), #("Triangulate", false), #("EmbedTextures", false), \
+                     #("PreserveInstances", false), #("SelectionSetExport", false), #("UpAxis", "Z"))
+    local fbxOld = #()
+    for p in fbxSet do
+    (
+        try (append fbxOld #(p[1], FBXExporterGetParam p[1])) catch()
+        try (FBXExporterSetParam p[1] p[2]) catch()
+    )
+
+    local done = #(), failed = #()
+    with redraw off
+    (
+        if oneFile then
+        (
+            local allN = #()
+            for u in units do join allN u
+            -- tek birim: pivotu merkeze; çok birim: seçimin taban-ortası merkeze
+            local org = if units.count == 1 then units[1][1].pos else MT_UExCenter allN
+            local f = dir + "\\" + (if fileName != "" then fileName else MT_UExSafeName tops[1].name) + ".fbx"
+            if MT_UExExportOne allN (-org) f then append done f else append failed tops[1].name
+        )
+        else
+        (
+            for i = 1 to units.count do
+            (
+                if MT_UIAlive() do MT_UI.SetProgress (100.0 * (i - 1) / units.count)
+                local f = dir + "\\" + (if fileName != "" then (if units.count == 1 then fileName else fileName + "_" + i as string) else MT_UExSafeName tops[i].name) + ".fbx"
+                if MT_UExExportOne units[i] (-tops[i].pos) f then append done f else append failed tops[i].name
+            )
+        )
+    )
+    if MT_UIAlive() do MT_UI.SetProgress 100.0
+
+    for p in fbxOld do try (FBXExporterSetParam p[1] p[2]) catch()
+
+    clearSelection()
+    select (for n in selNodes where isValidNode n collect n)
+    completeRedraw()
+
+    if failed.count > 0 then
+    (
+        local s = ""
+        for i = 1 to failed.count do s += (if i > 1 then ", " else "") + failed[i]
+        MaxTools_Status ("Unreal Export  ·  " + done.count as string + " exported, failed: " + s) type:#error
+    )
+    else if done.count == 1 then
+        MaxTools_Status ("Unreal Export  ·  Exported " + done[1]) type:#ok
+    else
+        MaxTools_Status ("Unreal Export  ·  " + done.count as string + " FBX files exported to " + dir) type:#ok
+    true
+)
+
 
 fn MT_Action id =
 (
@@ -5548,6 +6794,14 @@ fn MT_Action id =
         "instMake":  MT_MakeInstances (MT_Flag "instMat")
         "instSel":   MT_SelectInstances()
         "tlRelease": MT_TlRelease()
+        "saGen":     MT_SaGenerate()
+        "saLoad":    MT_SaLoad()
+        "saRelease": MT_SaRelease()
+        "saMoved":   MT_SaRegenMoved()
+        "saPickObj": MT_SaPick "saObj"
+        "saPickAcc": MT_SaPick "saAcc"
+        "saPickShp": MT_SaPick "saShp"
+        "saPickSurf": MT_SaPick "saSurf"
         "mcRec":     MT_McRecord()
         "mcStop":    MT_McStop()
         "mcSave":    MT_McSave()
@@ -5595,6 +6849,8 @@ fn MT_Action id =
             MT_LOD (MT_Num "lodCount") pcts opts (MT_Flag "lodL0") (MT_Flag "lodOff")
         )
         "col": MT_Collision (MT_State "colType") (MT_Num "colDetail") (MT_Num "colGrid") (MT_Flag "colMerge")
+        "uexBrowse": MT_UExBrowse()
+        "uex":       MT_UnrealExport ((MT_State "uexMode") == 2) (MT_Flag "uexCol") (MT_Text "uexDir") fileName:(MT_Text "uexName")
         "cblAdd":      MT_CableAddPoints()
         "cblRemove":   MT_CableRemove()
         "cblRefresh":  MT_CableRefreshUI()
@@ -5731,6 +6987,7 @@ fn MT_Build =
         if startPage == undefined do startPage = 1
 
         MT_UI.Build MT_Version startPage
+        MT_UI.SetText "uexDir" (getINISetting ini "UnrealExport" "Folder")
         -- Son pencere boyutu (yoksa varsayılan kalır)
         local pw = (getINISetting ini "Window" "W") as integer
         local ph = (getINISetting ini "Window" "H") as integer
@@ -5751,6 +7008,7 @@ fn MT_Build =
         MT_CableRefreshUI()
         MT_InstShowSource()
         MT_McRefresh()
+        MT_SaWatch()
 
         -- Online güncelleme: açılışta arka planda sessiz kontrol (MaxTools.ini > [Update] AutoCheck=false ile kapatılır)
         MT_UI.ConfigureUpdates MT_UpdateBase MT_ScriptDir MT_BuildNum
@@ -5766,5 +7024,8 @@ callbacks.removeScripts id:#MaxToolsCable
 callbacks.addScript #filePostOpen "MT_CableRefreshUI()" id:#MaxToolsCable
 callbacks.addScript #systemPostReset "MT_CableRefreshUI()" id:#MaxToolsCable
 callbacks.addScript #systemPostNew "MT_CableRefreshUI()" id:#MaxToolsCable
+-- Spline Array: açılan sahnedeki yolları izle (yol düzenlenince sonuç güncellensin)
+callbacks.removeScripts id:#MaxToolsSa
+callbacks.addScript #filePostOpen "MT_SaWatch()" id:#MaxToolsSa
 
 MT_Build()

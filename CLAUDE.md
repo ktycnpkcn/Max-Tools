@@ -40,7 +40,9 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
   üretimde eskisi silinir, sonuç seçiliyken kaynağına dönülür.
 - **Yeni araç eklemek:** C# `Build*Page` içine `Card(...)` + kontroller (`Btn` id'si benzersiz), `MaxTools.ms`'de
   `MT_Action` içine `"<id>": ...` ve araç fonksiyonu (`MaxTools_Status ... type:#ok` ile durum yazar, `undo "..." on (...)`).
-- Ayarlar: `<plugcfg>\MaxTools.ini` ([Window] X,Y,W,H,Page; [Update] AutoCheck; [SideBar] Show).
+- Ayarlar: `<plugcfg>\MaxTools.ini` ([Window] X,Y,W,H,Page; [Update] AutoCheck; [SideBar] Show; [UnrealExport] Folder).
+- **Unreal FBX Export** (LOD & Collision sayfası, `MT_UnrealExport`): pivotu 0,0,0'a öteleyip FBX alır, geri koyar
+  (collision objeleri aynı dosyaya). Ayrıntı ARCHITECTURE §8.4.
 - Teşhis: `MT_DiagWrite` → bu klasördeki `MaxTools_diag.txt` (gitignore'da). Kullanıcı Listener'ı nadiren gönderir;
   teşhisi dosyaya yazdırıp oradan okumak en verimli yol.
 
@@ -88,7 +90,9 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
 ## Modeling > Edges: Quad Chamfer (`MT_QuadChamfer`)
 - Kullanıcının istediği: köşe TEK dörtgen (Quad tipinin "3 dörtgen" köşesi değil). Elle yaptığı iki aşamalı yöntem
   otomatik: 1) üst/alt yüzlere bakan keskin kenarlar, 2) yan yüzler arası keskin kenarlar + köşedeki şerit ek kenarları;
-  her aşama düz pah (segments 0, standart). Seçim yok, bütün obje (Min angle). Ayrıntı ARCHITECTURE §8.1.
+  her aşama düz pah (segments 0, standart). Nesne modunda bütün obje (Min angle); Edge modunda yalnızca seçili kenarlar
+  (2. aşamanın dikey kenarları pahtan önce UÇ KONUMLARIYLA saklanır: 1. pah numaraları değiştirir, doğru aynı kalır).
+  Ayrıntı ARCHITECTURE §8.1.
 - Chamfer modifier'ın açı filtresini kapat (varsayılan min 20°: eğri yüzeyde hiçbir şey yapmıyor).
 
 ## UV sayfası: UV to Flat Mesh (`MT_UVFlat`)
@@ -125,6 +129,13 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
   çöktü; UIAccessor.GetWindowText metni kesiyor. Kaydedicinin açık olup olmadığı okunamıyor.
 - Temizlemede `$Ad` → `MT_McTarget` (başta seçili) / `(MT_McNew k)` (kayıtta oluşan); oynatma seçili her objede ayrı.
 - Arayüzsüz Max'te UI action'ları (40471, 50001...) süreci çökertir: batch testinde etkisiz yap. Ayrıntı ARCHITECTURE §8.8.
+
+## Spline Array sayfası (9. sayfa, `MT_Sa*`) — RailClone benzeri
+- Katmanlar C#'ta (Rail = profil süpürme, Posts = obje çoğaltma: uç / köşe / Spacing / Fill / aksan); tanım `SaDef()`
+  "genel~katman~..." (`anahtar:değer|`), sonuçta `MT_ArrayDef` + `MT_ArraySrc` (yol handle). Kendi modeli: Posts Object /
+  Accent pick, Rail Shape profili. Merdiven: Project onto surface + Step smoothing (burun çizgisi), Drop to surface.
+- `meshop.attach ... sourceNode:` her zaman `deleteSourceNode:false` (varsayılan kaynağı siler). `at` anahtar kelime.
+  Yol düzenlenince sonuç kendi tanımıyla yerinde güncellenir. Ayrıntı ARCHITECTURE §8.9.
 
 ## Doğrulama (her değişiklikten sonra)
 1. `powershell -File dev\check.ps1` → ileri referans, tanımsız MT_ fonksiyonu, büyük/küçük çakışma, anahtar kelime,
