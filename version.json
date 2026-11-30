@@ -1,11 +1,12 @@
 {
-  "version": "4.8",
-  "build": 38,
-  "notes": "New Spline Array page (like RailClone): build railings, fences and anything repeated along a spline from layers. Rails sweep a Rect / Round / your own Shape profile with mitred corners; Posts repeat your own object (or a box / cylinder) at ends, corners, every N cm or between other posts, with an accent object every Nth part. Railing Preset in one click. Works on stairs and slopes: project the path onto the surface, smooth steps into the nosing line, drop balusters onto each step. Live update when settings or the path change. Quad Chamfer: in Edge mode only the selected edges are chamfered.",
+  "version": "4.9",
+  "build": 43,
+  "notes": "RizomUV Bridge (UV page): Send to RizomUV in one click, Get from RizomUV saves there and writes the UVs back onto the same objects, in place. Map channel picks which UVs go (e.g. 2 to tweak a lightmap). Needs RizomUV 2022.2 or newer. Lightmap UV (UV page): copies your channel 1 islands to channel 2 and packs them into 0..1 without overlaps, texel density equalized, padding in lightmap pixels (64-512); channel 1 is not touched. For Unreal: Light Map Coordinate Index 1. Spline Array: separate corner / end object that always stands upright and faces the run, corner angle setting, split splines meeting at a point get one corner part. Live update is now off by default and never touches an array you converted or added modifiers to.",
   "files": [
     "MaxTools.ms",
     "MaxToolsUI.cs",
     "MaxToolsPacker.cs",
+    "MaxTools_Rizom.py",
     "MaxTools_SideBar.ms",
     "MaxTools_Install.ms",
     "MaxTools_Uninstall.ms",

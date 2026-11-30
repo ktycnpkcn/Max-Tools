@@ -5,3 +5,4 @@ _update_backup/
 *.zip
 dev/probe_*.txt
 dev/*.max
+__pycache__/

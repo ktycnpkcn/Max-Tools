@@ -1023,8 +1023,9 @@ public class MTForm : Form
     // Live update anahtarı (vurgulu yazı); açıkken kartın ayarları değiştikçe sonuç yeniden üretilir
     void LiveToggle(Panel c, int y, string name, string tip)
     {
-        // Hızlı üreticilerde (Tiles, Cables) varsayılan açık; LOD / Collision ağır, UVW seçime dokunur: kapalı
-        bool on = name == "tlLive" || name == "cblLive" || name == "saLive";
+        // Hızlı üreticilerde (Tiles, Cables) varsayılan açık; LOD / Collision ağır, UVW seçime dokunur: kapalı.
+        // Spline Array kapalı: sonuç elle düzenlenip bitirilen bir obje olabiliyor (kullanıcı kararı)
+        bool on = name == "tlLive" || name == "cblLive";
         Toggle(c, 16, y, 273, name, "Live update", on);
         Label hint = Lbl(c, "auto", 240, y + 4, 49, 18, 7.5f, true, cAccent, ContentAlignment.MiddleRight, null);
         tips.SetToolTip(hint, tip);
@@ -2176,6 +2177,31 @@ public class MTForm : Form
         Toggle(c, 16, 100, 273, "uvRect", "Rectangularize strips", true);
         Btn(c, "Straighten Shells", 16, 134, 273, 36, "straight", false);
 
+        c = Card(pg, 2, "RizomUV Bridge", "Round trip: UVs come back onto the same objects", 232);
+        Muted(c, "Map channel", 16, 62, 130, 28);
+        Num(c, 157, 62, "rzCh", 1, 1, 99, 132);
+        Label rs = Btn(c, "Send to RizomUV", 16, 98, 132, 36, "rzSend", true);
+        tips.SetToolTip(rs, "Sends the selected objects (as you see them, modifiers included) to RizomUV\n" +
+            "with the UVs of this map channel. Starts RizomUV, or reuses the one opened by MaxTools.");
+        Label rg = Btn(c, "Get from RizomUV", 157, 98, 132, 36, "rzGet", false);
+        tips.SetToolTip(rg, "Saves the model in RizomUV and writes its UVs to the channel that was sent, on the same objects.\n" +
+            "Objects with modifiers are collapsed to Editable Poly (asks first).");
+        Btn(c, "RizomUV Path...", 16, 142, 273, 30, "rzPath", false);
+        Lbl(c, "Edit only UVs in RizomUV: cutting or welding geometry there breaks the match.",
+            16, 182, 273, 32, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+
+        c = Card(pg, 1, "Lightmap UV", "Channel 1 islands, packed into 0..1 (Unreal)", 220);
+        Muted(c, "Lightmap channel", 16, 62, 130, 28);
+        Num(c, 157, 62, "lmCh", 2, 2, 99, 132);
+        Muted(c, "Lightmap size", 16, 96, 130, 30);
+        Segment(c, 157, 96, 132, "lmRes", new string[] { "64", "128", "256", "512" }, 2);
+        Muted(c, "Padding (px)", 16, 134, 130, 28);
+        Num(c, 157, 134, "lmPad", 4, 1, 32, 132);
+        Label lb = Btn(c, "Create Lightmap UV", 16, 170, 273, 36, "lmMake", true);
+        tips.SetToolTip(lb, "Copies your channel 1 UVs to the lightmap channel, equalizes texel density and packs\n" +
+            "the islands into 0..1 without overlaps. Channel 1 is not touched. Pressing again rebuilds it.\n" +
+            "Unreal: Light Map Coordinate Index = channel - 1; turn off Generate Lightmap UVs on import.");
+
         c = Card(pg, 1, "UV to Flat Mesh", "Lay the model out flat by its UVs", 248);
         Muted(c, "Map channel", 16, 62, 130, 28);
         Num(c, 157, 62, "uvfCh", 1, 1, 99, 132);
@@ -2651,14 +2677,14 @@ public class MTForm : Form
     bool saFilling;
     ListBox saList;
     Panel saLayerCard, saRailPnl, saPostPnl;
-    Label saLayerHint, saPickObj, saPickAcc, saPickShp, saPickSurf;
+    Label saLayerHint, saPickObj, saPickAcc, saPickCObj, saPickShp, saPickSurf;
     string saSurfH = "", saSurfN = "";
     readonly Timer saMoveTimer = new Timer();
 
     static readonly string[] SaLayerKeys = { "saNm", "saOn", "saH", "saOff", "saId",
         "saProf", "saRW", "saRD", "saSides", "saTs", "saTe",
         "saDef", "saPW", "saPD", "saLen", "saFit", "saDrop", "saPlace", "saSp", "saClr", "saEnds", "saCorn", "saEven",
-        "saAccE", "saAlign", "saRot" };
+        "saAccE", "saAlign", "saRot", "saCDir", "saCRot" };
     static readonly string[] SaGlobalKeys = { "saDetail", "saCAng", "saProj", "saStep" };
     const int SaCardTop = 238;
 
@@ -2675,8 +2701,8 @@ public class MTForm : Form
         {
             d["saDef"] = "1"; d["saPW"] = "5.0cm"; d["saPD"] = "5.0cm"; d["saLen"] = "100.0cm"; d["saFit"] = "0"; d["saDrop"] = "0";
             d["saPlace"] = "1"; d["saSp"] = "100.0cm"; d["saClr"] = "0.0cm"; d["saEnds"] = "1"; d["saCorn"] = "1"; d["saEven"] = "1";
-            d["saAccE"] = "0"; d["saAlign"] = "1"; d["saRot"] = "0";
-            d["saObj"] = ""; d["saObjN"] = ""; d["saAcc"] = ""; d["saAccN"] = "";
+            d["saAccE"] = "0"; d["saAlign"] = "1"; d["saRot"] = "0"; d["saCDir"] = "1"; d["saCRot"] = "0";
+            d["saObj"] = ""; d["saObjN"] = ""; d["saAcc"] = ""; d["saAccN"] = ""; d["saCObj"] = ""; d["saCObjN"] = "";
         }
         return d;
     }
@@ -2729,7 +2755,7 @@ public class MTForm : Form
         b = Btn(c, "Duplicate", 203, 338, 86, 32, null, false);
         b.Click += delegate { SaDuplicate(); };
         b = Btn(c, "Railing Preset", 16, 378, 132, 32, null, false);
-        b.Click += delegate { SaPreset(); SetStatus("Spline Array  ·  Railing preset: posts, balusters, top and bottom rail.", 1); };
+        b.Click += delegate { SaPreset(true); SetStatus("Spline Array  ·  Railing preset: posts, balusters, top and bottom rail.", 1); };
         tips.SetToolTip(b, "Replaces the layers with a ready railing: posts at ends / corners / every 150cm,\n" +
             "balusters filling between them, a top rail and a bottom rail.");
         b = Btn(c, "Clear All", 157, 378, 132, 32, null, false);
@@ -2740,9 +2766,10 @@ public class MTForm : Form
         // --- Yol ve üretim (bütün katmanlar) ---
         c = Card(pg, 1, "Path & Generate", "Shared by all layers", 412);
         TileNum(c, 62, "Curve detail", "saDetail", 8, 1, 32, "Steps per curved spline segment. Straight segments are never split.");
-        TileNum(c, 98, "Corner angle °", "saCAng", 10, 1, 90,
+        TileNum(c, 98, "Corner angle °", "saCAng", 5, 1, 90,
             "Turns sharper than this are corners (corner posts, hard edges). Slope changes count too:\n" +
-            "the start and end of a stair run get a corner post.");
+            "the start and end of a stair run get a corner post. Points closer than 1cm (broken\n" +
+            "splines meeting) are one corner with one corner part.");
         Toggle(c, 16, 134, 273, "saProj", "Project path onto surface below", false);
         foreach (Control ch in c.Controls)
             if (ch is Label && ((Label)ch).Text == "Project path onto surface below")
@@ -2792,11 +2819,11 @@ public class MTForm : Form
         TileRow(c, 218, "Trim end", "saTe", "0.0cm", "Shortens the rail at the end of an open path.");
 
         // Posts ayarları
-        c = Pnl(saLayerCard, 0, SaCardTop, CardW, 560, cCard, 0);
+        c = Pnl(saLayerCard, 0, SaCardTop, CardW, 700, cCard, 0);
         saPostPnl = c;
         Muted(c, "Object", 16, 0, 80, 28);
         saPickObj = Btn(c, "Default part", 100, 0, 160, 28, "saPickObj", false);
-        tips.SetToolTip(saPickObj, "Your own part. It stands on its bottom, its local X follows the path.\n" +
+        tips.SetToolTip(saPickObj, "Part placed between the corners. It stands on its bottom, its local X follows the path.\n" +
             "Not picked: a box / cylinder with the size below.");
         SaClearBtn(c, 0, "saObj");
         Muted(c, "Default", 16, 36, 80, 30);
@@ -2813,21 +2840,38 @@ public class MTForm : Form
         Muted(c, "Place", 16, 242, 80, 30);
         Segment(c, 100, 242, 189, "saPlace", new string[] { "Spacing", "Fill", "None" }, 1);
         foreach (Label sl in segLabels["saPlace"])
-            tips.SetToolTip(sl, "Spacing: along the path, between corners.\nFill: between the posts of the layers above (balusters).\n" +
-                "None: only ends / corners.");
+            tips.SetToolTip(sl, "Spacing: along each run between corners / ends (never on them).\n" +
+                "Fill: between the posts of the layers above (balusters).\nNone: only the corner parts.");
         TileRow(c, 280, "Spacing", "saSp", "100.0cm", "Distance between parts.");
         TileRow(c, 316, "Clearance", "saClr", "0.0cm", "Keeps parts this far away from the span ends (posts, corners).");
-        Toggle(c, 16, 350, 130, "saEnds", "At ends", true);
-        Toggle(c, 157, 350, 132, "saCorn", "At corners", true);
-        Toggle(c, 16, 378, 273, "saEven", "Even spacing (fit each span)", true);
-        Muted(c, "Accent", 16, 412, 80, 28);
-        saPickAcc = Btn(c, "Pick object...", 100, 412, 160, 28, "saPickAcc", false);
-        tips.SetToolTip(saPickAcc, "A different part that replaces every Nth part (decorative baluster, lamp...).");
-        SaClearBtn(c, 412, "saAcc");
-        TileNum(c, 448, "Accent every Nth", "saAccE", 0, 0, 999, "Every Nth part becomes the accent object (0 = off).");
-        Muted(c, "Align", 16, 484, 80, 30);
-        Segment(c, 100, 484, 189, "saAlign", new string[] { "Upright", "Follow slope" }, 1);
-        TileNum(c, 522, "Rotation °", "saRot", 0, 0, 359, "Extra turn of each part around its vertical axis.");
+        Toggle(c, 16, 350, 273, "saEven", "Even spacing (fit each span)", true);
+        TileNum(c, 384, "Rotation °", "saRot", 0, 0, 359, "Extra turn of the parts between the corners around their vertical axis.\n" +
+            "Corner parts have their own rotation below.");
+        Muted(c, "Align", 16, 420, 80, 30);
+        Segment(c, 100, 420, 189, "saAlign", new string[] { "Upright", "Follow slope" }, 1);
+        foreach (Label sl in segLabels["saAlign"])
+            tips.SetToolTip(sl, "Parts between the corners: Upright (default) or tilted with the slope.\nCorner parts always stand upright.");
+
+        // Köşe / uç parçası (ayrı obje, ayrı yön ve dönüş)
+        Lbl(c, "CORNERS & ENDS", 16, 462, 273, 18, 8f, true, cMuted, ContentAlignment.MiddleLeft, null);
+        Muted(c, "Corner obj.", 16, 486, 80, 28);
+        saPickCObj = Btn(c, "Same as Object", 100, 486, 160, 28, "saPickCObj", false);
+        tips.SetToolTip(saPickCObj, "Part placed only on corners (and on open ends if At ends is on), e.g. a thick corner post.\n" +
+            "Not picked: the Object above.");
+        SaClearBtn(c, 486, "saCObj");
+        Toggle(c, 16, 520, 130, "saEnds", "At ends", true);
+        Toggle(c, 157, 520, 132, "saCorn", "At corners", true);
+        Muted(c, "Facing", 16, 554, 80, 30);
+        Segment(c, 100, 554, 189, "saCDir", new string[] { "Incoming", "Bisector", "World" }, 1);
+        foreach (Label sl in segLabels["saCDir"])
+            tips.SetToolTip(sl, "Incoming: turned to the run coming in (a square post fits both runs at 90°).\n" +
+                "Bisector: halfway between the two runs.  World: world X axis.\nCorner parts always stand upright.");
+        TileNum(c, 592, "Corner rotation °", "saCRot", 0, 0, 359, "Extra turn of the corner parts only.");
+        Muted(c, "Accent", 16, 630, 80, 28);
+        saPickAcc = Btn(c, "Pick object...", 100, 630, 160, 28, "saPickAcc", false);
+        tips.SetToolTip(saPickAcc, "A different part that replaces every Nth part between the corners (decorative baluster, lamp...).");
+        SaClearBtn(c, 630, "saAcc");
+        TileNum(c, 666, "Accent every Nth", "saAccE", 0, 0, 999, "Every Nth part becomes the accent object (0 = off).");
 
         saMoveTimer.Interval = 250;
         saMoveTimer.Tick += delegate
@@ -2838,7 +2882,7 @@ public class MTForm : Form
             if (execDepth > 0) { saMoveTimer.Start(); return; }
             Exec("MT_UIAction \"saMovedLive\"");
         };
-        SaPreset();
+        SaPreset(false);   // açılışta Live tetiklenmez (seçili sonucu presetle ezmesin)
     }
 
     // Seçili objeyi temizleyen küçük × butonu
@@ -2956,6 +3000,8 @@ public class MTForm : Form
         bool has = saCur >= 0 && saCur < saLayers.Count;
         string o = has ? SaV(saLayers[saCur], "saObjN") : "";
         string a = has ? SaV(saLayers[saCur], "saAccN") : "";
+        string co = has ? SaV(saLayers[saCur], "saCObjN") : "";
+        saPickCObj.Text = co == "" ? "Same as Object" : co;
         string s = has ? SaV(saLayers[saCur], "saShpN") : "";
         saPickObj.Text = o == "" ? "Default part" : o;
         saPickAcc.Text = a == "" ? "Pick object..." : a;
@@ -3018,7 +3064,7 @@ public class MTForm : Form
     }
 
     // Hazır korkuluk: dikmeler (uç / köşe / 150cm), aralarını dolduran çubuklar, üst ve alt küpeşte
-    void SaPreset()
+    void SaPreset(bool live)
     {
         CommitEdit();
         saLayers.Clear();
@@ -3028,7 +3074,7 @@ public class MTForm : Form
         saLayers.Add(SaNew(true, "Top rail", "saRW", "6.0cm", "saRD", "4.0cm", "saH", "98.0cm", "saId", "3"));
         saLayers.Add(SaNew(true, "Bottom rail", "saRW", "4.0cm", "saRD", "4.0cm", "saH", "10.0cm", "saId", "3"));
         SaRefreshList(0);
-        LiveTrigger("saLayers");
+        if (live) LiveTrigger("saLayers");
     }
 
     static string SaClean(string s)
@@ -3095,7 +3141,7 @@ public class MTForm : Form
         return saLayers.Count;
     }
 
-    // Seçilen obje: key saObj / saAcc / saShp (seçili katman) ya da saSurf (genel); handle "" = temizle
+    // Seçilen obje: key saObj / saAcc / saCObj / saShp (seçili katman) ya da saSurf (genel); handle "" = temizle
     public void SaSetObj(string key, string handle, string name)
     {
         name = SaClean(name);

@@ -14,6 +14,7 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
 | `MaxTools.ms` | Tüm araçlar (MAXScript) + C# arayüz köprüsü. Sürüm: `MT_Version` (metin) ve `MT_BuildNum` (sayı). |
 | `MaxToolsUI.cs` | Panel arayüzü (C#, sınıf `MTForm`). Max içinde CodeDom ile derlenir. Online güncelleyici de burada. |
 | `MaxToolsPacker.cs` | Şekil tabanlı (raster) UV paketleyici (sınıf `MTPacker`). Max içinde derlenir. |
+| `MaxTools_Rizom.py` | RizomUV köprüsü (Max'in Python'u, RizomUVLink). UV sayfası RizomUV Bridge kartı, ARCHITECTURE §8.2. |
 | `MaxTools_SideBar.ms` | Viewport soluna yapışan çubuk (cui dialog bar). İkonu `icons\MaxTools_bar_24i/m.bmp` (maske: siyah=görünür). |
 | `MaxTools_Install.ms` | Kurulum: ikonları usericons'a kopyalar, `<userStartupScripts>\MaxTools_Startup.ms` yazar (macroScript `MaxTools_Open`, menü, sol çubuk). Bu klasörü fileIn eder. |
 | `version.json` | Online güncelleme manifesti: version, build, notes, files (indirilecek dosyalar). |
@@ -136,6 +137,10 @@ yüklediği kurulumdur. Üst klasördeki (`D:\3Ds Max Element Detach\*.ms|*.cs`)
   Accent pick, Rail Shape profili. Merdiven: Project onto surface + Step smoothing (burun çizgisi), Drop to surface.
 - `meshop.attach ... sourceNode:` her zaman `deleteSourceNode:false` (varsayılan kaynağı siler). `at` anahtar kelime.
   Yol düzenlenince sonuç kendi tanımıyla yerinde güncellenir. Ayrıntı ARCHITECTURE §8.9.
+- Köşe/uç parçası ayrı (`saCObj`, yön `saCDir`, dönüş `saCRot`), HEP dik, yalnızca Z'de döner; köşe noktaları tüm
+  spline'lardan toplanıp 1cm içinde birleşir (break atılmış spline'da çift parça olmasın). Ara parçalar köşeye girmez.
+- Spline Array Live varsayılan KAPALI; panel açılışı Live tetiklememeli. Edit Poly'ye çevrilmiş / modifier'lı sonuca
+  Live ve yol izleme dokunmaz, Generate sorar (kullanıcı sonucu elle düzenleyip bitiriyor).
 
 ## Doğrulama (her değişiklikten sonra)
 1. `powershell -File dev\check.ps1` → ileri referans, tanımsız MT_ fonksiyonu, büyük/küçük çakışma, anahtar kelime,

@@ -4,9 +4,9 @@
 -- =========================================
 
 global MT_UI, MT_UIAsm, MT_UIAsmStamp
-global MT_Version = "v4.8  ·  build 38"
+global MT_Version = "v4.9  ·  build 43"
 -- Online güncelleme: GitHub'daki version.json'daki build bu sayıdan büyükse güncelleme önerilir
-global MT_BuildNum = 38
+global MT_BuildNum = 43
 global MT_UpdateBase = "https://raw.githubusercontent.com/ktycnpkcn/Max-Tools/main/"
 global MT_OnUIEvent
 global MT_UFind
@@ -5116,6 +5116,351 @@ fn MT_UVFlat ch realSize addMorph =
 )
 
 -- =========================================
+-- RIZOMUV KÖPRÜSÜ (UV sayfası)
+-- Send: seçili objelerin değerlendirilmiş hali (stack sonucu, geçici kopya + convertToPoly) tek OBJ'ye yazılır
+-- (Y yukarı, cm), MaxTools_Rizom.py RizomUVLink ile Rizom'u başlatıp / çalışanı kullanıp yükler.
+-- Get: Rizom'a aynı OBJ kaydettirilir, vt + f okunup Send'deki kanala (yan dosyada "channel N") ORİJİNAL objenin
+-- üstüne yazılır (konum değişmez). Kanal 1 normal UV (0..1 dışına taşabilir), 2 genelde lightmap.
+-- Rizom OBJ kaydında vertex / yüz / köşe sırasını aynen koruyor (2024.1 ile doğrulandı, tek kalan vertex dahil);
+-- yine de köşeler vertex numarasıyla eşlenir. Obje sınırları yan dosyada: "handle vertexSayısı yüzSayısı".
+-- Bağlantı yoksa (Python / RizomUVLink yok) Rizom OBJ ile açılır, kullanıcı Ctrl+S yapıp Get'e basar.
+-- =========================================
+global MT_RzStamp = ""   -- Send sonrası OBJ'nin tarihi (bağlantısız Get'te elle kaydedildi mi?)
+
+fn MT_RzDir =
+(
+    local d = getDir #temp + "\\MaxTools_Rizom\\"
+    makeDir d all:true
+    d
+)
+fn MT_RzObjFile = MT_RzDir() + "MaxTools_Rizom.obj"
+
+fn MT_RzExe =
+(
+    local e = getINISetting (MT_Ini()) "Rizom" "Exe"
+    if e != "" and doesFileExist e then e
+    else
+    (
+        local found = ""
+        for root in #("C:\\Program Files\\Rizom Lab\\", "C:\\Program Files (x86)\\Rizom Lab\\") do
+            for d in (sort (getDirectories (root + "RizomUV*"))) where doesFileExist (d + "rizomuv.exe") do
+                found = d + "rizomuv.exe"
+        found
+    )
+)
+
+fn MT_RzSetExe =
+(
+    local f = getOpenFileName caption:"Locate rizomuv.exe" types:"RizomUV (rizomuv.exe)|rizomuv.exe|All (*.exe)|*.exe"
+    if f != undefined do
+    (
+        setINISetting (MT_Ini()) "Rizom" "Exe" f
+        MaxTools_Status ("RizomUV  ·  Path set: " + f) type:#ok
+    )
+)
+
+-- Sistem biriminden cm'ye (Rizom texel density cm ile gösteriyor)
+fn MT_RzCm =
+(
+    local k = case units.SystemType of
+    (
+        #inches: 2.54
+        #feet: 30.48
+        #miles: 160934.4
+        #millimeters: 0.1
+        #meters: 100.0
+        #kilometers: 100000.0
+        default: 1.0
+    )
+    k * units.SystemScale
+)
+
+-- Python köprüsünü çağırır (modül her seferinde yeniden yüklenir; Rizom bağlantısı sys'te kalır)
+fn MT_RzPy fnName a1 a2 =
+(
+    try
+    (
+        local d = trimRight MT_ScriptDir "\\/"
+        python.execute ("import sys\nif r'" + d + "' not in sys.path: sys.path.insert(0, r'" + d + "')")
+        local m = python.import "MaxTools_Rizom"
+        (python.import "importlib").reload m
+        m = python.import "MaxTools_Rizom"
+        local r = if fnName == "send" then m.send a1 a2 else m.get a1
+        r as string
+    )
+    catch ("error: " + (getCurrentException()))
+)
+
+fn MT_RzWrite objs fp ch =
+(
+    local f = createFile fp
+    if f == undefined do return #()
+    local recs = #()
+    local vOff = 0, tOff = 0, k = MT_RzCm()
+    format "# MaxTools -> RizomUV\n" to:f
+    for o in objs do
+    (
+        local tmp = copy o
+        convertToPoly tmp
+        -- UV'siz obje UV'siz gider ("f v"): Rizom kendi yaptığı gibi 3B şekli UV'ye koyar, kullanıcı sıfırdan açar
+        -- (kullanıcı kararı: otomatik izdüşüm UV'si atılmasın). Rizom kaydederken her yüze vt yazıyor.
+        local hasUV = polyop.getMapSupport tmp ch
+        local nv = polyop.getNumVerts tmp, nf = polyop.getNumFaces tmp
+        local nt = if hasUV then polyop.getNumMapVerts tmp ch else 0
+        format "o %\n" o.name to:f
+        for i = 1 to nv do
+        (
+            local p = (polyop.getVert tmp i) * k
+            format "v % % %\n" p.x p.z (-p.y) to:f
+        )
+        for i = 1 to nt do
+        (
+            local uv = polyop.getMapVert tmp ch i
+            format "vt % %\n" uv.x uv.y to:f
+        )
+        for i = 1 to nf do
+        (
+            local fv = polyop.getFaceVerts tmp i
+            format "f" to:f
+            if hasUV then
+            (
+                local ft = polyop.getMapFace tmp ch i
+                for j = 1 to fv.count do format " %/%" (fv[j] + vOff) (ft[j] + tOff) to:f
+            )
+            else for j = 1 to fv.count do format " %" (fv[j] + vOff) to:f
+            format "\n" to:f
+        )
+        append recs #(o.inode.handle, nv, nf)
+        vOff += nv
+        tOff += nt
+        delete tmp
+    )
+    close f
+    recs
+)
+
+fn MT_RzSend ch =
+(
+    local objs = for o in selection where superClassOf o == GeometryClass and not (isGroupHead o) and \
+                     canConvertTo o Editable_Poly collect o
+    if objs.count == 0 do return (MaxTools_Status "RizomUV  ·  Select mesh objects." type:#warn)
+    MaxTools_Status "RizomUV  ·  Sending..." type:#busy
+    local fp = MT_RzObjFile()
+    local recs = #()
+    undo off (with redraw off (recs = MT_RzWrite objs fp ch))
+    if recs.count == 0 do return (MaxTools_Status "RizomUV  ·  Could not write the temp file." type:#error)
+    local sf = createFile (MT_RzDir() + "MaxTools_Rizom.txt")
+    format "channel %\n" ch to:sf
+    for r in recs do format "% % %\n" r[1] r[2] r[3] to:sf
+    close sf
+    MT_RzStamp = getFileModDate fp
+    local exe = MT_RzExe()
+    MaxTools_Status "RizomUV  ·  Starting RizomUV..." type:#busy
+    local res = MT_RzPy "send" (substituteString fp "\\" "/") exe
+    if res == "ok" then
+        MaxTools_Status ("RizomUV  ·  " + objs.count as string + " object(s) sent (map channel " + ch as string + "). Unwrap in RizomUV, then click Get from RizomUV.") type:#ok
+    else if (matchPattern res pattern:"busy:*") then
+        MaxTools_Status ("RizomUV  ·  " + (substring res 7 -1)) type:#warn
+    else if exe != "" then
+    (
+        MT_DiagWrite ("RizomUV link: " + res)
+        ShellLaunch exe ("\"" + fp + "\"")
+        MaxTools_Status "RizomUV  ·  Opened without live link: save in RizomUV (Ctrl+S), then click Get from RizomUV." type:#warn
+    )
+    else
+        MaxTools_Status "RizomUV  ·  RizomUV not found. Set rizomuv.exe with the RizomUV Path button." type:#error
+)
+
+-- Rizom'un kaydettiği OBJ: #(u dizisi, v dizisi, yüz vertexleri, yüz vt'leri)
+fn MT_RzReadObj fp =
+(
+    local f = openFile fp mode:"r"
+    if f == undefined do return undefined
+    local us = #(), vs = #(), fV = #(), fT = #()
+    while not eof f do
+    (
+        local ln = readLine f
+        if ln.count > 2 do
+        (
+            if ln[1] == "v" and ln[2] == "t" then
+            (
+                local tkT = filterString ln " \t"
+                append us (tkT[2] as float)
+                append vs (tkT[3] as float)
+            )
+            else if ln[1] == "f" and (ln[2] == " " or ln[2] == "\t") do
+            (
+                local tkF = filterString ln " \t"
+                local a = #(), b = #()
+                for j = 2 to tkF.count do
+                (
+                    local pr = filterString tkF[j] "/"
+                    append a (pr[1] as integer)
+                    append b (if pr.count > 1 then pr[2] as integer else 0)
+                )
+                append fV a
+                append fT b
+            )
+        )
+    )
+    close f
+    #(us, vs, fV, fT)
+)
+
+-- Bir objenin yüzlerine (OBJ'de fOff'tan sonraki nf yüz) UV yazar. "" = tamam, yoksa hata metni
+fn MT_RzApply nd rec data fOff vOff ch =
+(
+    local nv = rec[2], nf = rec[3]
+    if polyop.getNumFaces nd != nf or polyop.getNumVerts nd != nv do return "topology changed since Send"
+    local us = data[1], vs = data[2], fV = data[3], fT = data[4]
+    local remap = for i = 1 to us.count collect 0
+    local mapCount = 0, mFaces = #()
+    for i = 1 to nf do
+    (
+        local gv = fV[fOff + i], gt = fT[fOff + i]
+        local pv = polyop.getFaceVerts nd i
+        if gv.count != pv.count do return ("face " + i as string + " changed")
+        local mf = #()
+        for j = 1 to pv.count do
+        (
+            local c = 0
+            if gv[j] - vOff == pv[j] then c = j
+            else for q = 1 to gv.count where gv[q] - vOff == pv[j] do c = q
+            if c == 0 or gt[c] < 1 or gt[c] > us.count do return ("face " + i as string + " changed")
+            local t = gt[c]
+            if remap[t] == 0 do
+            (
+                mapCount += 1
+                remap[t] = mapCount
+            )
+            append mf remap[t]
+        )
+        append mFaces mf
+    )
+    polyop.setMapSupport nd ch true
+    polyop.setNumMapVerts nd ch mapCount keep:false
+    for t = 1 to remap.count where remap[t] > 0 do polyop.setMapVert nd ch remap[t] [us[t], vs[t], 0]
+    for i = 1 to nf do polyop.setMapFace nd ch i mFaces[i]
+    ""
+)
+
+fn MT_RzGet =
+(
+    local fp = MT_RzObjFile(), sideF = MT_RzDir() + "MaxTools_Rizom.txt"
+    if not (doesFileExist fp and doesFileExist sideF) do
+        return (MaxTools_Status "RizomUV  ·  Send objects to RizomUV first." type:#warn)
+    MaxTools_Status "RizomUV  ·  Getting UVs..." type:#busy
+    local res = MT_RzPy "get" (substituteString fp "\\" "/") ""
+    -- Python / RizomUVLink yoksa: kullanıcının Rizom'da elle kaydettiği dosya okunur
+    if matchPattern res pattern:"error:*" do
+    (
+        MT_DiagWrite ("RizomUV get: " + res)
+        res = "nolink"
+    )
+    if res == "nolink" and MT_RzStamp != "" and (getFileModDate fp) == MT_RzStamp do
+        return (MaxTools_Status "RizomUV  ·  No live link to RizomUV: save there (Ctrl+S) first, then click Get." type:#warn)
+    if res != "ok" and res != "nolink" do
+    (
+        MT_DiagWrite ("RizomUV get: " + res)
+        return (MaxTools_Status ("RizomUV  ·  " + (if matchPattern res pattern:"busy:*" then substring res 7 -1 else res)) type:#warn)
+    )
+    local recs = #(), ch = 1
+    local sf = openFile sideF mode:"r"
+    while not eof sf do
+    (
+        local tk = filterString (readLine sf) " "
+        if tk.count == 3 do append recs #(tk[1] as integer, tk[2] as integer, tk[3] as integer)
+        if tk.count == 2 and tk[1] == "channel" do ch = amax 1 (tk[2] as integer)
+    )
+    close sf
+    local data = MT_RzReadObj fp
+    local totalF = 0
+    for r in recs do totalF += r[3]
+    if data == undefined or data[3].count != totalF do
+        return (MaxTools_Status "RizomUV  ·  Face count changed in RizomUV: edit only UVs there." type:#error)
+    local nodes = for r in recs collect (maxOps.getNodeByHandle r[1])
+    local needCol = for n in nodes where isValidNode n and \
+                        not (classOf n.baseObject == Editable_Poly and n.modifiers.count == 0) collect n
+    local doCol = needCol.count == 0 or \
+        queryBox (needCol.count as string + " object(s) have modifiers or are not Editable Poly.\n\n" + \
+                  "Collapse them to Editable Poly to write the UVs?") title:"MaxTools"
+    local done = 0, errs = #(), fOff = 0, vOff = 0
+    undo "Get from RizomUV" on
+    (
+        for i = 1 to recs.count do
+        (
+            local n = nodes[i]
+            if not isValidNode n then append errs "object deleted"
+            else if (findItem needCol n) > 0 and not doCol then append errs (n.name + ": not collapsed")
+            else
+            (
+                if (findItem needCol n) > 0 do convertToPoly n
+                local e = MT_RzApply n recs[i] data fOff vOff ch
+                if e == "" then done += 1 else append errs (n.name + ": " + e)
+            )
+            fOff += recs[i][3]
+            vOff += recs[i][2]
+        )
+    )
+    redrawViews()
+    if done == 0 then MaxTools_Status ("RizomUV  ·  " + (if errs.count > 0 then errs[1] else "Nothing updated.")) type:#warn
+    else
+    (
+        local msg = "RizomUV  ·  UVs written to map channel " + ch as string + " of " + done as string + " object(s)."
+        if errs.count > 0 do msg += "  Skipped " + errs[1] + (if errs.count > 1 then " ..." else "")
+        MaxTools_Status msg type:(if errs.count > 0 then #warn else #ok)
+    )
+)
+
+-- =========================================
+-- LIGHTMAP UV (UV sayfası)
+-- Kanal 1'in adaları (kullanıcının açtığı normal UV, 0..1 dışına taşabilir) lightmap kanalına kopyalanır
+-- (Channel Info: UVW Mapping Paste), üstüne o kanalda Unwrap UVW eklenir ve MaxTools paketleyicisi texel eşitleyip
+-- 0..1'e çakışmasız sığdırır (padding lightmap çözünürlüğünde piksel). Tekrar basınca eski kopyalar silinip yeniden kurulur.
+-- RizomUV'de pack bu iş için kullanılamadı: bazı modellerde Pack hiçbir şey yapmadan dönüyor (2024.1, link API).
+-- =========================================
+fn MT_LightmapUV ch res padPx =
+(
+    local objs = for o in selection where superClassOf o == GeometryClass and not (isGroupHead o) collect o
+    if objs.count == 0 do return (MaxTools_Status "Lightmap UV  ·  Select objects with UVs (map channel 1)." type:#warn)
+    if ch < 2 do return (MaxTools_Status "Lightmap UV  ·  Lightmap channel must be 2 or higher." type:#warn)
+    local done = #(), errs = #()
+    for o in objs do
+    (
+        local m = snapshotAsMesh o
+        local hasUV = meshop.getMapSupport m 1
+        free m
+        if not hasUV then append errs (o.name + ": no UVs on channel 1")
+        else
+        (
+            -- Önceki Lightmap UV denemesinin modifier'larını kaldır (adı ile işaretli)
+            for i = o.modifiers.count to 1 by -1 where matchPattern o.modifiers[i].name pattern:"MT Lightmap*" do
+                deleteModifier o i
+            channelInfo.CopyChannel o 3 1
+            channelInfo.PasteChannel o 3 ch
+            if o.modifiers.count > 0 do o.modifiers[1].name = "MT Lightmap Copy"
+            local um = Unwrap_UVW()
+            addModifier o um
+            um.setMapChannel ch
+            um.name = "MT Lightmap UV"
+            select o
+            MT_UV_PackMax res padPx 2 true
+            append done o
+        )
+    )
+    if done.count > 0 do select done
+    redrawViews()
+    if done.count == 0 then MaxTools_Status ("Lightmap UV  ·  " + errs[1]) type:#warn
+    else
+    (
+        local msg = "Lightmap UV  ·  Channel " + ch as string + " packed into 0..1 on " + done.count as string + \
+                    " object(s) (" + res as string + " px, " + padPx as string + " px padding)."
+        if errs.count > 0 do msg += "  Skipped " + errs[1] + (if errs.count > 1 then " ..." else "")
+        MaxTools_Status msg type:(if errs.count > 0 then #warn else #ok)
+    )
+)
+
+-- =========================================
 -- QUAD CHAMFER (Modeling > Edges)
 -- Tek seferde düz pah (0 segment) 3 pahın buluştuğu köşeye üçgen koyar. Kullanıcının elle yaptığı iki aşamalı yöntem
 -- köşeyi TEK dörtgen yapar: 1) üst / alt yüzlere bakan keskin kenarlar pahlanır, 2) dikey (iki yan yüz arasındaki)
@@ -5328,6 +5673,7 @@ fn MT_QuadChamfer amtStr minAng =
 -- =========================================
 global MT_SaDirty = #()
 global MT_SaWatch
+global MT_SaRightAt
 
 fn MT_SaRec s =
 (
@@ -5456,6 +5802,82 @@ fn MT_SaCorners pts knot closedS s cAng =
     res
 )
 
+-- Yatay yön; dikeye yakınsa (basamak alnı) undefined
+fn MT_SaHz v =
+(
+    if v == undefined then undefined
+    else
+    (
+        local f = [v.x, v.y, 0.0]
+        if (length f) < 1e-6 or (length f) < 0.1 * (length v) then undefined else normalize f
+    )
+)
+
+-- Spline'ın köşe ve açık uç noktaları: #(konum, gelen yön, giden yön (3B; undefined = yok), köşe mi)
+fn MT_SaJoints pts knot closedS cAng =
+(
+    local n = pts.count, res = #()
+    if not closedS do append res #(pts[1], undefined, MT_SaSegDir pts 1, false)
+    for i = 1 to n where knot[i] do
+    (
+        local a = MT_SaInSeg i n closedS, b = MT_SaOutSeg i n closedS
+        if a > 0 and b > 0 do
+        (
+            local da = MT_SaSegDir pts a, db = MT_SaSegDir pts b
+            if (MT_SaTurn da db) > cAng do append res #(pts[i], da, db, true)
+        )
+    )
+    if not closedS do append res #(pts[n], MT_SaSegDir pts (n - 1), undefined, false)
+    res
+)
+
+-- Birbirine tol'dan yakın noktalar tek köşe: break atılmış spline uçları birleşir (eksik gelen/giden yön tamamlanır)
+fn MT_SaMergeJoint jts j tol cAng =
+(
+    local hit = 0
+    for k = 1 to jts.count while hit == 0 do if (distance jts[k][1] j[1]) <= tol do hit = k
+    if hit == 0 then append jts #(j[1], j[2], j[3], j[4])
+    else
+    (
+        local e = jts[hit]
+        if j[2] != undefined do (if e[2] == undefined then e[2] = j[2] else if e[3] == undefined do e[3] = -j[2])
+        if j[3] != undefined do (if e[3] == undefined then e[3] = j[3] else if e[2] == undefined do e[2] = -j[3])
+        e[4] = e[4] or j[4] or (e[2] != undefined and e[3] != undefined and (MT_SaTurn e[2] e[3]) > cAng)
+    )
+)
+
+-- Köşe parçası çerçevesi: hep dik (Z yukarı), yalnızca Z etrafında döner.
+-- mode 1 = gelen kola hizalı, 2 = açıortay, 3 = dünya ekseni. Dönüş #(matrix3, sağ vektör * gönye ölçeği)
+fn MT_SaJointFrame j mode =
+(
+    local zUp = [0.0, 0.0, 1.0]
+    local fIn = MT_SaHz j[2], fOut = MT_SaHz j[3]
+    if fIn == undefined do fIn = fOut
+    if fOut == undefined do fOut = fIn
+    if fIn == undefined do (fIn = [1.0, 0.0, 0.0]; fOut = fIn)
+    local hr = MT_SaRightAt #() false fIn fOut
+    local x = case mode of (2: hr[1]; 3: [1.0, 0.0, 0.0]; default: fIn)
+    #(matrix3 x (cross zUp x) zUp j[1], hr[2])
+)
+
+-- k. segmentin yatay yönü; dikey segmentte (basamak alnı) en yakın yatay segmentinki
+fn MT_SaHzSeg pts closedS k =
+(
+    local n = pts.count
+    local m = if closedS then n else n - 1
+    local r = MT_SaHz (MT_SaSegDir pts k)
+    for o = 1 to m while r == undefined do
+    (
+        for kk in #(k - o, k + o) while r == undefined do
+        (
+            local q = kk
+            if closedS do q = (mod (q - 1 + m * 4) m) as integer + 1
+            if q >= 1 and q <= m do r = MT_SaHz (MT_SaSegDir pts q)
+        )
+    )
+    if r == undefined then [1.0, 0.0, 0.0] else r
+)
+
 fn MT_SaWrap d tot = (if tot <= 0 then d else (local x = mod d tot; if x < 0 then x + tot else x))
 
 -- Mesafeleri sıralar, 1e-3'ten yakın olanları birleştirir (kapalıda tot ~ 0)
@@ -5515,14 +5937,15 @@ fn MT_SaFrame pts s closedS d follow =
     local loc = MT_SaAt pts s closedS d
     local n = pts.count
     local p = loc[1], k = loc[2], vi = loc[3]
-    local dIn = MT_SaSegDir pts k, dOut = dIn
+    local a = k, b = k
     if vi > 0 do
     (
-        local a = MT_SaInSeg vi n closedS, b = MT_SaOutSeg vi n closedS
-        if a > 0 do dIn = MT_SaSegDir pts a
-        dOut = if b > 0 then MT_SaSegDir pts b else dIn
+        local ia = MT_SaInSeg vi n closedS, ib = MT_SaOutSeg vi n closedS
+        a = if ia > 0 then ia else ib
+        b = if ib > 0 then ib else ia
     )
-    local hr = MT_SaRightAt pts closedS dIn dOut
+    local dIn = MT_SaSegDir pts a, dOut = MT_SaSegDir pts b
+    local hr = MT_SaRightAt pts closedS (MT_SaHzSeg pts closedS a) (MT_SaHzSeg pts closedS b)
     local hx = hr[1]
     local zUp = [0.0, 0.0, 1.0]
     local tm
@@ -5952,27 +6375,65 @@ fn MT_SaTemplate ly key =
     )
 )
 
--- Posts katmanı (bir spline için). placed: önceki Posts katmanlarının konumları (Fill bunların arasını doldurur).
--- tp = #(ana şablon, aksan şablonu), cur = #(tmpN'deki şablon). Yerleştirilen parça sayısını döndürür.
+-- Tek parça: ptm = dik çerçeve (konum = yol noktası), rgt = sağ vektör (gönye ölçekli)
+fn MT_SaPut outM tmpN resN cur t ptm rgt ly rotZ surf excl =
+(
+    local hh = MT_SaLen ly "saH" 0.0, so = MT_SaLen ly "saOff" 0.0
+    local tgtLen = amax 1e-3 (MT_SaLen ly "saLen" 100.0)
+    local drop = MT_SaOn ly "saDrop"
+    local pos = ptm.row4 + rgt * so + [0.0, 0.0, hh]
+    local topZ = pos.z + tgtLen
+    if drop do
+    (
+        local hz = MT_SaHitZ [pos.x, pos.y, ptm.row4.z + 1.0] surf excl
+        if hz != undefined do pos.z = hz
+    )
+    local sz = 1.0
+    if ((MT_SaOn ly "saFit") or t[2] == undefined) and t[3] > 1e-6 do
+        sz = (amax 1e-3 (if drop then topZ - pos.z else tgtLen)) / t[3]
+    ptm.row4 = pos
+    ptm = (rotateZMatrix rotZ) * ptm
+    local ltm = (scaleMatrix [1.0, 1.0, sz]) * (transMatrix [0.0, 0.0, -t[4] * sz])
+    if cur[1] != t do (tmpN.mesh = t[1]; cur[1] = t)
+    tmpN.transform = (if t[2] != undefined then inverse t[2].transform else matrix3 1) * ltm * ptm
+    meshop.attach outM tmpN.mesh targetNode:resN sourceNode:tmpN deleteSourceNode:false
+)
+
+-- Köşe / uç parçaları (bütün spline'ların birleştirilmiş köşeleri): köşe objesi, yoksa ana obje
+fn MT_SaJointPosts outM tmpN resN tp cur ly jts surf excl =
+(
+    local t = if tp[3] != undefined then tp[3] else tp[1]
+    if t == undefined do return 0
+    local onC = MT_SaOn ly "saCorn", onE = MT_SaOn ly "saEnds"
+    local mode = MT_SaInt ly "saCDir" 1
+    local rotZ = MT_SaInt ly "saCRot" 0
+    local cnt = 0
+    for j in jts where (if j[4] then onC else onE) do
+    (
+        local fr = MT_SaJointFrame j mode
+        MT_SaPut outM tmpN resN cur t fr[1] fr[2] ly rotZ surf excl
+        cnt += 1
+    )
+    cnt
+)
+
+-- Posts katmanının ara parçaları (bir spline için): köşeler / uçlar arasındaki kollara, köşe ve uçlara hiç girmez.
+-- placed: önceki Posts katmanlarının ara parça konumları (Fill bunların arasını doldurur).
+-- tp = #(ana şablon, aksan şablonu, köşe şablonu), cur = #(tmpN'deki şablon). Yerleştirilen parça sayısını döndürür.
 fn MT_SaPosts outM tmpN resN tp cur ly pts s closedS corners placed surf excl =
 (
     local main = tp[1], accT = tp[2]
     if main == undefined do return 0
     local tot = s[s.count]
-    local hh = MT_SaLen ly "saH" 0.0, so = MT_SaLen ly "saOff" 0.0
     local place = MT_SaInt ly "saPlace" 1
     local sp = MT_SaLen ly "saSp" 100.0
     local clr = MT_SaLen ly "saClr" 0.0
     local even = MT_SaOn ly "saEven"
     local follow = (MT_SaInt ly "saAlign" 1) == 2
     local rotZ = MT_SaInt ly "saRot" 0
-    local fit = MT_SaOn ly "saFit"
-    local drop = MT_SaOn ly "saDrop"
-    local tgtLen = amax 1e-3 (MT_SaLen ly "saLen" 100.0)
     local accN = MT_SaInt ly "saAccE" 0
+    local jTol = MT_DecodeLen "1cm" 1.0
     local ds = #()
-    if (MT_SaOn ly "saEnds") and not closedS do (append ds 0.0; append ds tot)
-    if MT_SaOn ly "saCorn" do join ds corners
     if (place == 1 or place == 2) and sp > 1e-4 do
     (
         local anc = #()
@@ -5980,7 +6441,7 @@ fn MT_SaPosts outM tmpN resN tp cur ly pts s closedS corners placed surf excl =
         join anc corners
         if place == 2 do join anc placed
         anc = MT_SaSortU anc tot closedS
-        if anc.count == 0 do (anc = #(0.0); append ds 0.0)
+        if anc.count == 0 do (anc = #(0.0); append ds 0.0)   -- köşesiz kapalı yol: başlangıçta da ara parça
         local na = anc.count
         local spans = if closedS then na else na - 1
         for i = 1 to spans do
@@ -6002,7 +6463,7 @@ fn MT_SaPosts outM tmpN resN tp cur ly pts s closedS corners placed surf excl =
                 else
                 (
                     local d = a + sp
-                    while d < b - 1e-4 do
+                    while d < b - jTol do
                     (
                         if d - a >= clr - 1e-5 and b - d >= clr - 1e-5 do append ds d
                         d += sp
@@ -6018,23 +6479,7 @@ fn MT_SaPosts outM tmpN resN tp cur ly pts s closedS corners placed surf excl =
     (
         local t = if accT != undefined and accN >= 2 and (mod i accN) == 0 then accT else main
         local fr = MT_SaFrame pts s closedS ds[i] follow
-        local ptm = fr[1]
-        local pos = ptm.row4 + fr[2] * so + [0.0, 0.0, hh]
-        local topZ = pos.z + tgtLen
-        if drop do
-        (
-            local hz = MT_SaHitZ [pos.x, pos.y, ptm.row4.z + 1.0] surf excl
-            if hz != undefined do pos.z = hz
-        )
-        local sz = 1.0
-        if (fit or t[2] == undefined) and t[3] > 1e-6 do
-            sz = (amax 1e-3 (if drop then topZ - pos.z else tgtLen)) / t[3]
-        ptm.row4 = pos
-        ptm = (rotateZMatrix rotZ) * ptm
-        local ltm = (scaleMatrix [1.0, 1.0, sz]) * (transMatrix [0.0, 0.0, -t[4] * sz])
-        if cur[1] != t do (tmpN.mesh = t[1]; cur[1] = t)
-        tmpN.transform = (if t[2] != undefined then inverse t[2].transform else matrix3 1) * ltm * ptm
-        meshop.attach outM tmpN.mesh targetNode:resN sourceNode:tmpN deleteSourceNode:false
+        MT_SaPut outM tmpN resN cur t fr[1] fr[2] ly rotZ surf excl
         cnt += 1
     )
     cnt
@@ -6046,7 +6491,7 @@ fn MT_SaBuild pathNode def =
     local pr = MT_SaParse def
     local g = pr[1], lys = pr[2]
     local detail = amax 1 (MT_SaInt g "saDetail" 8)
-    local cAng = amax 1 (MT_SaInt g "saCAng" 10)
+    local cAng = amax 1 (MT_SaInt g "saCAng" 5)
     local proj = MT_SaOn g "saProj"
     local stepTol = MT_SaLen g "saStep" 0.0
     local surf = MT_SaNode g "saSurf"
@@ -6055,7 +6500,7 @@ fn MT_SaBuild pathNode def =
     local excl = #(pathNode)
     join excl (MT_Linked "MT_ArraySrc" pathNode.inode.handle)
     for ly in lys do
-        for k in #("saObj", "saAcc", "saShp") do
+        for k in #("saObj", "saAcc", "saCObj", "saShp") do
         (
             local nd = MT_SaNode ly k
             if nd != undefined do append excl nd
@@ -6066,13 +6511,15 @@ fn MT_SaBuild pathNode def =
     append excl resN
     local tpls = #()
     for ly in lys do
-        append tpls (if (MT_SaStr ly "t" "") == "post" then #(MT_SaTemplate ly "saObj", MT_SaTemplate ly "saAcc") else undefined)
+        append tpls (if (MT_SaStr ly "t" "") == "post" then #(MT_SaTemplate ly "saObj", MT_SaTemplate ly "saAcc", MT_SaTemplate ly "saCObj") else undefined)
     local cp = copy pathNode
     convertToSplineShape cp
     local outM = TriMesh()
     local railAcc = #(#(), #(), #(), #(), #(), #(), #())
     local cur = #(undefined)
     local nParts = 0
+    local jts = #()   -- bütün spline'ların köşe / uç noktaları (yakın olanlar birleşik)
+    local jTol = MT_DecodeLen "1cm" 1.0
     for si = 1 to (numSplines cp) do
     (
         local sp = MT_SaSplinePts cp si detail
@@ -6087,6 +6534,7 @@ fn MT_SaBuild pathNode def =
         (
             local s = MT_SaCum pts closedS
             local corners = MT_SaCorners pts knot closedS s cAng
+            for j in (MT_SaJoints pts knot closedS cAng) do MT_SaMergeJoint jts j jTol cAng
             local placed = #()
             for li = 1 to lys.count where (MT_SaOn lys[li] "saOn") do
             (
@@ -6097,6 +6545,8 @@ fn MT_SaBuild pathNode def =
         )
     )
     delete cp
+    for li = 1 to lys.count where (MT_SaOn lys[li] "saOn") and tpls[li] != undefined do
+        nParts += MT_SaJointPosts outM tmpN resN tpls[li] cur lys[li] jts surf excl
     if railAcc[2].count > 0 do
     (
         local rn = MT_SaAccNode railAcc
@@ -6172,11 +6622,25 @@ fn MT_SaTargets =
     res
 )
 
+-- Elle düzenlenmiş sonuç (Edit Poly'ye çevrilmiş / modifier eklenmiş): Live ve yol izleme ona hiç dokunmaz
+fn MT_SaEdited r = (classOf r != Editable_mesh or r.modifiers.count > 0)
+fn MT_SaHasEdited p = (local e = false; for r in (MT_SaResults p.inode.handle) where MT_SaEdited r do e = true; e)
+
 fn MT_SaGenerate =
 (
     local def = MT_SaDefStr()
     local tg = MT_SaTargets()
-    if MT_LiveRun do tg = for p in tg where (MT_SaResults p.inode.handle).count > 0 collect p
+    if MT_LiveRun do tg = for p in tg where (MT_SaResults p.inode.handle).count > 0 and not (MT_SaHasEdited p) collect p
+    -- Generate düğmesi: düzenlenmiş sonuç varsa sor (yenisi düzenlemelerin yerini alır)
+    if not MT_LiveRun and def != "" do
+    (
+        local ed = for p in tg where MT_SaHasEdited p collect p
+        if ed.count > 0 and not (queryBox ("Spline Array\n\n" + ed.count as string + \
+            " array(s) were edited (converted / modifiers added).\nGenerating replaces them and your edits are lost.\n\n" + \
+            "Yes = regenerate   ·   No = skip the edited ones\n(Tip: Release Selected keeps an edited array for good.)") \
+            title:"MaxTools") do tg = for p in tg where not (MT_SaHasEdited p) collect p
+        if tg.count == 0 and ed.count > 0 do return (MaxTools_Status "Spline Array  ·  Skipped: the selected arrays were edited." type:#info)
+    )
     if def == "" then MaxTools_Status "Spline Array  ·  Panel not available." type:#warn
     else if tg.count == 0 and MT_LiveRun then MaxTools_Status "Spline Array  ·  Live update: select a generated array (or its path)." type:#info
     else if tg.count == 0 then MaxTools_Status "Spline Array  ·  Select a spline (the path) first." type:#warn
@@ -6236,7 +6700,7 @@ fn MT_SaRegenMoved =
     local n = 0
     undo off
     (
-        for p in ps where isValidNode p do
+        for p in ps where isValidNode p and not (MT_SaHasEdited p) do
         (
             local rs = MT_SaResults p.inode.handle
             local def = if rs.count > 0 then getUserProp rs[1] "MT_ArrayDef" else undefined
@@ -6800,6 +7264,7 @@ fn MT_Action id =
         "saMoved":   MT_SaRegenMoved()
         "saPickObj": MT_SaPick "saObj"
         "saPickAcc": MT_SaPick "saAcc"
+        "saPickCObj": MT_SaPick "saCObj"
         "saPickShp": MT_SaPick "saShp"
         "saPickSurf": MT_SaPick "saSurf"
         "mcRec":     MT_McRecord()
@@ -6835,6 +7300,10 @@ fn MT_Action id =
         "autoUnwrap": MT_UV_AutoUnwrap (MT_State "uvAutoMode") (MT_Num "uvAngle")
         "peel":      MT_UV_Peel()
         "straight":  MT_UV_Straighten (MT_State "uvDir") (MT_Flag "uvRect")
+        "rzSend":    MT_RzSend (MT_Num "rzCh")
+        "lmMake":    MT_LightmapUV (MT_Num "lmCh") (#(64, 128, 256, 512))[MT_State "lmRes"] (MT_Num "lmPad")
+        "rzGet":     MT_RzGet()
+        "rzPath":    MT_RzSetExe()
         "uvFlat":    MT_UVFlat (MT_Num "uvfCh") (MT_Flag "uvfReal") (MT_Flag "uvfMorph")
         "pack":      MT_UV_PackMax (#(512, 1024, 2048, 4096))[MT_State "uvTex"] (MT_Num "uvPad") (MT_State "uvRotMode") (MT_Flag "uvEq")
         "nameFix":   MT_NameAddFix (MT_Text "nmPre") (MT_Text "nmSuf")

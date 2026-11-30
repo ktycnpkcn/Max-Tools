@@ -67,6 +67,7 @@ FILES
 MaxTools.ms            Main tool (tools + MAXScript bridge)
 MaxToolsUI.cs          The panel interface (compiled inside 3ds Max)
 MaxToolsPacker.cs      Shape-based UV packer core (compiled inside 3ds Max)
+MaxTools_Rizom.py      RizomUV bridge (runs in 3ds Max's Python)
 MaxTools_SideBar.ms    Left side bar with the MaxTools button
 MaxTools_Install.ms    Installer (run once)
 MaxTools_Uninstall.ms  Uninstaller
@@ -120,6 +121,10 @@ UV  (works on an Unwrap UVW modifier)
    Pack                   Shape-based packer: islands fill gaps, fixed pixel padding,
                           rotation None / 90 / Free, optional texel density equalizing
    Straighten             Align shells, rectangularize strip shells
+   RizomUV Bridge         Send to RizomUV in one click, Get brings the UVs back onto the same objects
+                          (RizomUV 2022.2 or newer; edit only UVs there). Map channel picks which UVs go.
+   Lightmap UV            Copies channel 1 islands to channel 2 and packs them into 0..1 without overlaps
+                          (texel density equalized, padding in lightmap pixels). Channel 1 is not touched.
    UV to Flat Mesh        Creates a flat copy of the model laid out by its UVs (real-world size) with a
                           Morpher: 0% flat, 100% original shape. Model details on the flat mesh, add
                           Skin Wrap (control object: the flat mesh), then set the Morpher to 100%.
@@ -188,15 +193,22 @@ Macros
 Spline Array  (railings, fences, anything repeated along a spline)
    Layers                 Rail: a profile swept along the path (Rect, Round or your own Shape), mitred
                           corners, height / side offset / trim. Posts: your own object (or a box /
-                          cylinder) at ends, corners, every N cm, or filling between the posts above
+                          cylinder) every N cm between the corners, or filling between the posts above
                           (balusters); an accent object can replace every Nth part.
+   Corners & ends         A separate corner object (e.g. a thick corner post) only on corners and,
+                          if wanted, open ends. Corner parts always stand upright and face the
+                          incoming run, the bisector or the world axis, with their own rotation.
+                          Corner angle (default 5°) decides what is a corner; split splines that
+                          meet (closer than 1cm) get a single corner part.
    Railing Preset         Posts + balusters + top rail + bottom rail in one click.
    Stairs and slopes      The path can be 3D (rails follow the slope, posts stay upright). Project path
                           onto surface drops a flat path onto stairs / ramps; Step smoothing turns the
                           steps into the line over the step noses. Drop to surface puts each baluster
                           on its step while its top stays under the handrail.
-   Result                 <path>_Array, one mesh with a material ID per layer. Live update rebuilds it
-                          when settings change or the path is edited. Load from Selected / Release.
+   Result                 <path>_Array, one mesh with a material ID per layer. Live update (off by
+                          default) rebuilds it when settings change or the path is edited.
+                          Load from Selected / Release. An array you converted (Edit Poly) or added
+                          modifiers to is never touched by Live; Generate asks before replacing it.
 
 TROUBLESHOOTING
 ---------------

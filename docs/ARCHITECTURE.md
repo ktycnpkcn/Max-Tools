@@ -172,6 +172,26 @@ yüz listesiyle kurulur (`MT_UVFlatBuild`: UV, mat ID, smoothing, kenar görün�
 olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkezine göre kurulur, düğümler aynı noktada
 (orijinalin sağında) durur → Morpher yerinde dönüşür. 2024 testi: alan birebir, %100'de ikizle fark < 1e-5.
 
+**RizomUV Bridge** (`rzSend` → `MT_RzSend`, `rzGet` → `MT_RzGet`, `rzPath` → `MT_RzSetExe`; Python tarafı
+`MaxTools_Rizom.py`): Send seçili objelerin stack sonucunu (geçici kopya + convertToPoly; UV'siz obje vt'siz gider, Rizom 3B şekli UV'ye koyar — otomatik UV atma, kullanıcı istemedi)
+tek OBJ'ye yazar (`<temp>\MaxTools_Rizom\`, Y yukarı, cm, `o <ad>` grupları) + yan dosya `handle nv nf`. Python
+(Max'in kendi Python'u, `python.import` + her çağrıda reload) RizomUVLink ile Rizom'u `-id <port>` ile başlatır,
+bağlantıyı `sys._mt_rizom_link`'te tutar (sonraki Send aynı Rizom'a yükler; canlılık yalnızca port ile: Rizom'da
+açık bir uyarı varken komutlar 10 sn zaman aşımına düşer → "busy", ikinci Rizom açılmaz). Get: `link.Save` aynı
+OBJ'ye, sonra vt/f okunup kanal 1'e orijinal objenin üstüne yazılır (köşeler vertex no ile eşlenir; yüz/vertex sayısı
+tutmazsa yazmaz). Modifier'lı / Poly olmayan obje sorulup Editable Poly'ye çökertilir. Rizom 2024.1 OBJ kaydında
+vertex/yüz/köşe sırasını koruyor (tek kalan vertex dahil) — 2024 batch ile uçtan uca doğrulandı. Python/bağlantı
+yoksa Rizom OBJ ile açılır (`ShellLaunch`), kullanıcı Ctrl+S yapar, Get dosyayı okur. Exe: ini [Rizom] Exe, yoksa
+`Program Files\Rizom Lab\RizomUV*` en yenisi. Kartta Map channel (`rzCh`): Send o kanalı yollar, yan dosyanın ilk
+satırı `channel N`, Get oraya yazar (lightmap'i Rizom'da elle düzeltmek için 2). Rizom komut satırı: `/cfi <lua>` var ama Git Bash `/cfi`'yi yola
+çeviriyor; Lua'ya gerek kalmadı.
+
+**Lightmap UV** (`lmMake` → `MT_LightmapUV ch res padPx`, ayarlar lmCh / lmRes 64-512 / lmPad): kullanıcı akışı
+kanal 1 = normal UV (texel için 0..1 dışına taşar), kanal 2 = lightmap (0..1'e çakışmasız). Kanal 1 Channel Info ile
+kopyalanır (`MT Lightmap Copy` = UVW Mapping Paste), üstüne kanal ch'de `MT Lightmap UV` Unwrap, sonra
+`MT_UV_PackMax res padPx 2 true` (90° döndürme, texel eşitleme). Tekrar basınca "MT Lightmap*" modifier'lar silinip
+yeniden kurulur. Rizom link `Pack` bazı modellerde hiçbir şey yapmadan döndü (parametre denemeleri dahil) → Max içinde.
+
 ### 8.3 Naming
 `nameFix` (prefix/suffix, hazır listeler), `nameClean`, `nameRen` (Name_01..), `nameRep` (find/replace).
 
@@ -309,9 +329,9 @@ olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkez
 - **Veri:** katmanlar C#'ta (`saLayers`, `SaLayer{Rail, V}`); kontroller ortak adlı (saH, saRW...), katman seçilince
   `SaLoadPanel` değerleri yükler, değişen değer `ValueChanged → SaStore` ile seçili katmana yazılır (execDepth'te de).
   MAXScript tanımı `MT_UI.SaDef()` ile okur: `genel~katman~...`, kayıt `anahtar:değer|...` (user prop'a "=" girmesin diye
-  `:`). Genel: saDetail, saCAng, saProj, saStep, saSurf(+N). Objeler handle + ad (`saObj/saAcc/saShp` + `N`; handle
+  `:`). Genel: saDetail, saCAng, saProj, saStep, saSurf(+N). Objeler handle + ad (`saObj/saAcc/saCObj/saShp` + `N`; handle
   bulunamazsa adla). `SaApply` geri yükler, `SaSetObj key handle name` pick sonucunu yazar.
-- **Butonlar:** `saGen`→`MT_SaGenerate`, `saLoad`, `saRelease`, `saPickObj/Acc/Shp/Surf`→`MT_SaPick key` (pickObject),
+- **Butonlar:** `saGen`→`MT_SaGenerate`, `saLoad`, `saRelease`, `saPickObj/Acc/CObj/Shp/Surf`→`MT_SaPick key` (pickObject),
   `saMovedLive`→`MT_SaRegenMoved`. Live: `sa*` → `saGen` (yalnızca seçili sonuç / sonucu olan seçili yol).
 - **Yol:** kopya → `convertToSplineShape`, her spline `MT_SaSplinePts` (eğri segment `detail` parça, düz segment bölünmez),
   köşe = yön değişimi > saCAng (eğim değişimi dahil). Ölçüler 3B yol uzunluğuyla.
@@ -320,9 +340,16 @@ olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkez
   izdüşümle (gönye). Yüzler `[a,d,c],[c,b,a]` (CCW profil → dışa normal), köşegen gizli. Smoothing: profilin keskin
   köşeleri (>40°) grupları ayırır, yol köşesinden sonra parity ile ayrı bit seti. UV 1 = 1 m. Açık uçta kulak kırpma
   kapak (içbükey Shape profili için). Shape profili: ilk spline, shape'in yerel XY'si, pivot = yol çizgisi.
-- **Posts** (`MT_SaPosts`): konumlar = uçlar + köşeler + Spacing (köşe/uç aralıklarında, Even ise eşit bölünmüş) ya da Fill
-  (önceki Posts katmanlarının konumları + köşe/uç arası). Clearance aralık uçlarından uzak tutar. Çerçeve (`MT_SaFrame`):
-  X yatay yol yönü (köşede açıortay), Upright Z dünya / Follow slope eğime dik; yan ofset gönyeli. Parça yerel bbox
+- **Köşe / uç parçaları** (build 39, `MT_SaJoints` → `MT_SaMergeJoint` → `MT_SaJointPosts`): BÜTÜN spline'ların köşe
+  ve açık uç noktaları tek listede; 1cm'den yakın olanlar tek nokta (break atılmış spline'lar buluşunca eksik gelen /
+  giden yön tamamlanır, yön değişimi > saCAng ise köşe olur). Köşe objesi `saCObj` (yoksa ana obje), `saCorn` köşelere,
+  `saEnds` açık uçlara (ve düz buluşan kırık noktalara). Çerçeve `MT_SaJointFrame` HEP dik, yalnızca Z dönüşü:
+  saCDir 1 gelen kol (varsayılan; kare dikme 90°'de iki kola oturur), 2 açıortay, 3 dünya X; ayrı dönüş `saCRot`.
+  Yatay yön `MT_SaHz` (dikeye yakın segment = basamak alnı yok sayılır, komşu segmente bakılır).
+- **Posts ara parçaları** (`MT_SaPosts`): yalnızca köşe/uç ARASINDA (onlara hiç girmez): Spacing (Even ise eşit bölünmüş)
+  ya da Fill (önceki Posts katmanlarının ara parçaları + köşe/uç arası). Clearance aralık uçlarından uzak tutar. Çerçeve
+  (`MT_SaFrame`): X yatay yol yönü (`MT_SaHzSeg`), Upright Z dünya / Follow slope eğime dik; dönüş `saRot`, aksan
+  yalnızca ara parçalarda; yan ofset gönyeli. Tek parça yerleştirme `MT_SaPut`. Parça yerel bbox
   altıyla oturur; varsayılan parça (Box / Cylinder) ve Stretch Z ölçeğiyle boy alır. Yerleştirme: geçici mesh node
   (`tmpN`) dönüşümü = `inverse(kaynak.transform) * ölçek * çerçeve`, `meshop.attach out tmpN.mesh targetNode:resN
   sourceNode:tmpN deleteSourceNode:false` (**deleteSourceNode varsayılanı true: kaynağı siliyor**). 400 parça / 370k yüz
@@ -340,6 +367,9 @@ olamaz çünkü dikişlerde nokta sayısı farklı. İkisi de kendi taban-merkez
   id:#MTSaPaths` → `MT_SaPathChanged` → C# `SaPathMoved` (saLive açıksa, fare bırakılınca) → `MT_SaRegenMoved`: her yol
   KENDİ kayıtlı tanımıyla, `undo off` (geri alma yolu değiştirir, o da yeniden üretir). Panel kapalıyken güncelleme yok.
   `#filePostOpen` ve `MT_Build`'de yeniden bağlanır.
+- **Düzenlenmiş sonuç koruması** (build 40): `MT_SaEdited` = Editable Mesh değil ya da modifier'lı. Live ve
+  `MT_SaRegenMoved` böyle sonucun yoluna dokunmaz; Generate düğmesi sorar (Hayır = atla). saLive varsayılan KAPALI ve
+  panel açılışındaki `SaPreset(false)` Live tetiklemez (eskiden seçili sonucu presetle eziyordu).
 
 ## 9. Sahne veri sözleşmeleri
 
