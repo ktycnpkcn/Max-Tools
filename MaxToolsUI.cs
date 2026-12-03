@@ -2064,6 +2064,19 @@ public class MTForm : Form
         Lbl(c, "Edge mode: selected edges only. Object mode: all sharp edges. Corners become a single quad. " +
             "Editable Poly without modifiers.", 16, 182, 273, 48, 8f, false, cMuted, ContentAlignment.TopLeft, null);
 
+        // Poligonlar: iç halkası kendi üstüne katlanmayan grup inset
+        Section(pg, "Polygons");
+        c = Card(pg, 1, "Clean Inset", "Group inset that keeps the outer frame, no overlapping verts", 212);
+        TileRow(c, 62, "Amount", "insAmt", "1cm", "Inset distance.");
+        Label ib = Btn(c, "Inset", 16, 100, 132, 36, "cins", true);
+        tips.SetToolTip(ib, "Group inset of the selected polygons. Where a curved border is tighter than the amount,\n" +
+            "the inner verts that would cross each other are merged into one point instead.");
+        Label fb = Btn(c, "Fix Selected Inset", 157, 100, 132, 36, "cinsFix", false);
+        tips.SetToolTip(fb, "Already did a normal Inset? Keep the inner polygons selected and press this:\n" +
+            "the crossed inner verts are merged, the amount is read from the existing inset.");
+        Lbl(c, "Polygon mode, Editable Poly without modifiers. Outer border never moves; tight curves turn into " +
+            "a fan to one point.", 16, 146, 273, 48, 8f, false, cMuted, ContentAlignment.TopLeft, null);
+
         // Gruplar
         Section(pg, "Group");
         c = Card(pg, 1, "Group", "The new group is selected right away", 246);

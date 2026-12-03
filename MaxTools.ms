@@ -4,9 +4,9 @@
 -- =========================================
 
 global MT_UI, MT_UIAsm, MT_UIAsmStamp
-global MT_Version = "v4.9  ·  build 43"
+global MT_Version = "v5.0  ·  build 44"
 -- Online güncelleme: GitHub'daki version.json'daki build bu sayıdan büyükse güncelleme önerilir
-global MT_BuildNum = 43
+global MT_BuildNum = 44
 global MT_UpdateBase = "https://raw.githubusercontent.com/ktycnpkcn/Max-Tools/main/"
 global MT_OnUIEvent
 global MT_UFind
@@ -5657,6 +5657,278 @@ fn MT_QuadChamfer amtStr minAng =
 )
 
 -- =========================================
+-- CLEAN INSET (Modeling > Polygons, MT_Ci*): grup inset, iç halka kendi üstüne katlanmaz.
+-- Sıkı kavisli kenarda (yarıçap < miktar) normal inset iç noktaları birbirinin içinden geçirir (kırlangıç kuyruğu).
+-- Burada: extrude 0 ile topoloji kurulur (Fix modunda var olan inset kullanılır), her iç nokta iki komşu dış kenarın
+-- yüz düzlemindeki ofset çizgilerinin kesişimine konur; dış kenar yönüne göre TERSİNE dönen iç kenarların uçları
+-- tek noktada birleştirilir (zincir halinde, kararlı olana dek), sonra kaynak yapılır. Dış çerçeve hiç değişmez.
+-- =========================================
+fn MT_CiNormal o f =
+(
+    local vs = polyop.getFaceVerts o f
+    local m = vs.count, nn = [0, 0, 0]
+    for i = 1 to m do nn += cross (polyop.getVert o vs[i]) (polyop.getVert o vs[if i == m then 1 else i + 1])
+    if (length nn) < 1e-12 then [0, 0, 1] else normalize nn
+)
+fn MT_CiCenter o f =
+(
+    local vs = polyop.getFaceVerts o f
+    local c = [0, 0, 0]
+    for v in vs do c += polyop.getVert o v
+    c / vs.count
+)
+
+-- Seçili yüzlerin sınır kenarları (tek seçili yüze ait)
+fn MT_CiBorder o capFs =
+(
+    local bd = #{}
+    for e in (polyop.getEdgesUsingFace o capFs) do
+    (
+        local k = 0
+        for f in (polyop.getFacesUsingEdge o e) where capFs[f] do k += 1
+        if k == 1 do bd[e] = true
+    )
+    bd
+)
+
+-- Sınır halkaları: #(#(noktalar, kenarlar)); kenar i = nokta i -> nokta i+1 (son kenar başa döner)
+fn MT_CiLoops o bd =
+(
+    local done = #{}, loops = #()
+    for e0 in bd where not done[e0] do
+    (
+        local vs = #(), es = #()
+        local ev = polyop.getEdgeVerts o e0
+        local v0 = ev[1], cur = ev[2]
+        done[e0] = true
+        append vs v0
+        append es e0
+        local ok = true, guard = 0
+        while cur != v0 and ok and guard < 200000 do
+        (
+            guard += 1
+            append vs cur
+            local nx = 0
+            for e in (polyop.getEdgesUsingVert o cur) where bd[e] and not done[e] and nx == 0 do nx = e
+            if nx == 0 then ok = false
+            else
+            (
+                done[nx] = true
+                append es nx
+                local v2 = polyop.getEdgeVerts o nx
+                cur = if v2[1] == cur then v2[2] else v2[1]
+            )
+        )
+        if ok and vs.count >= 3 do append loops #(vs, es)
+    )
+    loops
+)
+
+-- İç noktanın dış karşılığı: seçili yüze değmeyen tek kenarın öbür ucu (0 = yok / birden çok)
+fn MT_CiOuter o v capFs bd =
+(
+    local res = 0, cnt = 0
+    for e in (polyop.getEdgesUsingVert o v) where not bd[e] do
+    (
+        local touch = false
+        for f in (polyop.getFacesUsingEdge o e) where capFs[f] do touch = true
+        if not touch do
+        (
+            cnt += 1
+            local ev = polyop.getEdgeVerts o e
+            res = if ev[1] == v then ev[2] else ev[1]
+        )
+    )
+    if cnt == 1 then res else 0
+)
+
+fn MT_CiPrev k n = (if k > 1 then k - 1 else n)
+fn MT_CiNext k n = (if k < n then k + 1 else 1)
+fn MT_CiSpan a b n = (if b >= a then b - a + 1 else b + n - a + 1)
+
+-- Koşu (a..b, halkada sarabilir) konumu: a'dan önceki ve b'den sonraki dış kenarın ofset çizgilerinin kesişimi
+fn MT_CiRunPos opos dirs ps amt a b n =
+(
+    local pa = MT_CiPrev a n
+    local p1 = opos[pa] + ps[pa] * amt, d1 = dirs[pa]
+    local p2 = opos[b] + ps[b] * amt, d2 = dirs[b]
+    local cnt = MT_CiSpan a b n
+    -- yedek: dış noktaların ortalaması + ortalama içe yön
+    local avg = [0, 0, 0], k = a
+    for i = 1 to cnt do
+    (
+        local pv = ps[MT_CiPrev k n] + ps[k]
+        if (length pv) < 1e-6 do pv = ps[k]
+        avg += opos[k] + (normalize pv) * amt
+        k = MT_CiNext k n
+    )
+    avg /= cnt
+    local bb = dot d1 d2
+    local den = 1.0 - bb * bb
+    if den < 1e-6 then avg
+    else
+    (
+        local w = p1 - p2
+        local dd = dot d1 w, ee = dot d2 w
+        local s = (bb * ee - dd) / den, t = (ee - bb * dd) / den
+        local q = ((p1 + d1 * s) + (p2 + d2 * t)) * 0.5
+        if (distance q avg) > amt * 8.0 then avg else q
+    )
+)
+
+-- Bir halkayı çözer: #(kaynak yapılacak noktalar, birleşen nokta sayısı) ya da undefined (inset topolojisi değil)
+fn MT_CiSolveLoop o capFs bd lp amt fixMode =
+(
+    local vs = lp[1], es = lp[2]
+    local n = vs.count
+    local outs = for v in vs collect (MT_CiOuter o v capFs bd)
+    if (findItem outs 0) > 0 then undefined
+    else
+    (
+        local opos = for v in outs collect (polyop.getVert o v)
+        local dirs = #(), ps = #()
+        for j = 1 to n do
+        (
+            local j2 = MT_CiNext j n
+            local dv = opos[j2] - opos[j]
+            if (length dv) < 1e-7 do dv = (polyop.getVert o vs[j2]) - (polyop.getVert o vs[j])
+            if (length dv) < 1e-7 do dv = [1, 0, 0]
+            dv = normalize dv
+            local f = 0
+            for ff in (polyop.getFacesUsingEdge o es[j]) where capFs[ff] do f = ff
+            local pp = cross (MT_CiNormal o f) dv
+            if (length pp) < 1e-9 then pp = [0, 0, 1] else pp = normalize pp
+            if (dot pp ((MT_CiCenter o f) - opos[j])) < 0 do pp = -pp
+            append dirs dv
+            append ps pp
+        )
+        -- Fix modu: miktar var olan insetten tahmin edilir
+        if fixMode do
+        (
+            local sm = 0.0, sc = 0
+            for j = 1 to n do
+            (
+                local d = dot ((polyop.getVert o vs[j]) - opos[j]) ps[j]
+                if d > 1e-6 do (sm += d; sc += 1)
+            )
+            amt = if sc > 0 then sm / sc else 0.0
+        )
+        if amt <= 0 then undefined
+        else
+        (
+            local ra = for k = 1 to n collect k
+            local rb = for k = 1 to n collect k
+            local pos = #()
+            local changed = true, guard = 0
+            while changed and guard < n + 5 do
+            (
+                guard += 1
+                local nr = ra.count
+                pos = for r = 1 to nr collect (MT_CiRunPos opos dirs ps amt ra[r] rb[r] n)
+                changed = false
+                if nr > 2 do
+                (
+                    -- koşu r ile r+1 arasındaki dış kenar rb[r]: iç kenar ters dönmüşse birleştir
+                    local flip = for r = 1 to nr collect ((dot (pos[MT_CiNext r nr] - pos[r]) dirs[rb[r]]) <= amt * 1e-4)
+                    if (findItem flip true) > 0 do
+                    (
+                        changed = true
+                        if (findItem flip false) == 0 then
+                        (
+                            ra = #(1)
+                            rb = #(n)
+                        )
+                        else
+                        (
+                            -- ters dönmemiş bir sınırdan başlayıp zincirleri birleştir
+                            local s0 = MT_CiNext (findItem flip false) nr
+                            local na = #(), nb = #()
+                            local r = s0
+                            for i = 1 to nr do
+                            (
+                                if i == 1 or not flip[MT_CiPrev r nr] then (append na ra[r]; append nb rb[r])
+                                else nb[nb.count] = rb[r]
+                                r = MT_CiNext r nr
+                            )
+                            ra = na
+                            rb = nb
+                        )
+                    )
+                )
+            )
+            local wv = #{}, merged = 0
+            for r = 1 to ra.count do
+            (
+                local cnt = MT_CiSpan ra[r] rb[r] n
+                local q = if ra.count <= 2 then (MT_CiRunPos opos dirs ps amt 1 n n) else pos[r]
+                local k = ra[r]
+                for i = 1 to cnt do
+                (
+                    polyop.setVert o vs[k] q
+                    if cnt > 1 do wv[vs[k]] = true
+                    k = MT_CiNext k n
+                )
+                if cnt > 1 do merged += cnt - 1
+            )
+            #(wv, merged)
+        )
+    )
+)
+
+-- Editable Poly üzerinde: #(çözülen halka, birleşen nokta, başarısız halka)
+fn MT_CiRun o faces amt fixMode =
+(
+    if not fixMode do polyop.extrudeFaces o faces 0.0
+    local bd = MT_CiBorder o faces
+    local loops = MT_CiLoops o bd
+    local wv = #{}, ok = 0, merged = 0, bad = 0
+    for lp in loops do
+    (
+        local r = MT_CiSolveLoop o faces bd lp amt fixMode
+        if r == undefined then bad += 1
+        else (ok += 1; merged += r[2]; wv += r[1])
+    )
+    if not wv.isEmpty do
+    (
+        local wt = o.weldThreshold
+        o.weldThreshold = 0.0001
+        polyop.weldVertsByThreshold o wv
+        o.weldThreshold = wt
+    )
+    #(ok, merged, bad)
+)
+
+fn MT_CleanInset fixMode amtStr =
+(
+    local amt = if fixMode then 1.0 else MT_DecodeLen amtStr 0
+    local o = if selection.count == 1 then selection[1] else undefined
+    local faces = #{}
+    if o != undefined and classOf o.baseObject == Editable_Poly and o.modifiers.count == 0 do
+        try (if (getCommandPanelTaskMode()) == #modify and subObjectLevel >= 4 do faces = polyop.getFaceSelection o) catch()
+    if amt <= 0 then MaxTools_Status "Clean Inset  ·  Amount must be greater than 0 (e.g. 1cm)." type:#warn
+    else if o == undefined then MaxTools_Status "Clean Inset  ·  Select one Editable Poly object." type:#warn
+    else if classOf o.baseObject != Editable_Poly or o.modifiers.count > 0 then
+        MaxTools_Status "Clean Inset  ·  Needs Editable Poly without modifiers (collapse the stack first)." type:#warn
+    else if faces.isEmpty then MaxTools_Status "Clean Inset  ·  Select polygons (Polygon mode)." type:#warn
+    else
+    (
+        local r
+        -- undo etiketi sabit metin olmalı (ifade verilirse "undo-context requires BooleanClass")
+        if fixMode then (undo "Fix Inset" on r = MT_CiRun o faces amt true)
+        else (undo "Clean Inset" on r = MT_CiRun o faces amt false)
+        polyop.setFaceSelection o faces
+        try (subObjectLevel = 4) catch()
+        redrawViews()
+        if r[1] == 0 then
+            MaxTools_Status (if fixMode then "Fix Inset  ·  Selection is not a fresh inset (select the inner polygons right after Inset)." \
+                else "Clean Inset  ·  Could not build the inset on this selection.") type:#warn
+        else MaxTools_Status ((if fixMode then "Fix Inset" else "Clean Inset") + "  ·  " + r[1] as string + " border loop(s), " + \
+            r[2] as string + " overlapping vert(s) merged." + (if r[3] > 0 then "  " + r[3] as string + " loop(s) skipped." else "")) \
+            type:(if r[3] > 0 then #warn else #ok)
+    )
+)
+
+-- =========================================
 -- SPLINE ARRAY (9. sayfa, MT_Sa*): RailClone benzeri katmanlı dizi (korkuluk, çit, merdiven korkuluğu...)
 -- Katmanlar C#'ta tutulur; tanım MT_UI.SaDef(): "genel~katman~katman..." (her kayıt "anahtar:değer|...").
 --   Rail  : profil (Rect / Round / Shape) yol boyunca süpürülür. Height = yoldan DİKEY uzaklık (profil merkezi),
@@ -7240,6 +7512,8 @@ fn MT_Action id =
         "splAttach": MT_SplineAttach()
         "splDetach": MT_SplineDetach()
         "qch":       MT_QuadChamfer (MT_Text "chfAmt") (MT_Num "chfAng")
+        "cins":      MT_CleanInset false (MT_Text "insAmt")
+        "cinsFix":   MT_CleanInset true ""
         "group":     MT_Group()
         "ungroup":   MT_Ungroup()
         "grpOpen":   MT_GroupOpen false
